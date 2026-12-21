@@ -113,6 +113,7 @@ import { knowledgeRefreshEnableSchema, knowledgeRefreshStatusSchema } from './kn
 import { retrieveResearchCandidates } from './research-retrieval.js';
 import { createDocumentParserApi, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_REQUEST_BYTES } from './document-api.js';
 import { createPersonalAgentEventTriggerApi } from './personal-agent-event-trigger-api.js';
+import { createPersonalAgentMemoryApi } from './personal-agent-memory-api.js';
 import { DocumentIntelligenceError, parseDocument } from './documents.js';
 import { getBundledPlugin, isPluginConfigurationInput, isPluginInstallInput, isPluginPermissionGrantInput, isPluginToolCallInput, isPluginUpdateInput, listBundledPlugins, type PluginPermission } from './plugins.js';
 import { exportImportedPlugin, previewImportedPlugin, validatePluginImportInstall } from './plugin-import.js';
@@ -856,6 +857,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   const remoteWorkers = new RemoteWorkers(store);
   const supervisorRuns = harness ? new AgentSupervisorRuns(store, harness) : undefined;
   const personalAgentEventTriggerApi = createPersonalAgentEventTriggerApi(store, harness);
+  const personalAgentMemoryApi = createPersonalAgentMemoryApi(store.db);
   const gitHubConnector = new GitHubConnector(store);
   const gitHubConnectorApi = createGitHubConnectorApi(store, gitHubConnector);
   const calendarConnector = new GoogleCalendarConnector(store);
@@ -3585,7 +3587,20 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     return c.json(activity);
   });
   app.get('/v1/projects/:projectId/agent-activity', c => {
-    const activity = store.listProjectAgentRunActivity(c.req.param('projectId'));
+    const query = new URL(c.req.url).searchParams;
+    if ([...query.keys()].some(key => !['cursor', 'limit'].includes(key) || query.getAll(key).length !== 1)) {
+      return c.json({ error: 'INVALID_AGENT_ACTIVITY_CURSOR' }, 400);
+    }
+    const rawLimit = query.get('limit');
+    if (rawLimit !== null && (!/^[1-9][0-9]{0,2}$/u.test(rawLimit) || Number(rawLimit) > 100)) {
+      return c.json({ error: 'INVALID_AGENT_ACTIVITY_CURSOR' }, 400);
+    }
+    let activity: ReturnType<Store['listProjectAgentRunActivity']>;
+    try { activity = store.listProjectAgentRunActivity(c.req.param('projectId'), rawLimit === null ? 50 : Number(rawLimit), query.get('cursor') ?? undefined); }
+    catch (error) {
+      if (error instanceof Error && error.message === 'INVALID_AGENT_ACTIVITY_CURSOR') return c.json({ error: error.message }, 400);
+      throw error;
+    }
     if (!activity) return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
     if (!Value.Check(agentRunActivityResponseSchema, activity)) return c.json({ error: 'AGENT_ACTIVITY_CONTRACT_INVALID' }, 502);
     c.header('cache-control', 'no-store');
@@ -3666,6 +3681,8 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     }
   });
   app.all('/v1/projects/:projectId/personal-agents/:agentId/event-triggers', c => personalAgentEventTriggerApi.fetch(c.req.raw));
+  app.all('/v1/projects/:projectId/personal-agents/:agentId/memory', c => personalAgentMemoryApi.fetch(c.req.raw));
+  app.all('/v1/projects/:projectId/personal-agents/:agentId/memory/:memoryId', c => personalAgentMemoryApi.fetch(c.req.raw));
   app.all('/v1/projects/:projectId/personal-agents/:agentId/event-triggers/:triggerId', c => personalAgentEventTriggerApi.fetch(c.req.raw));
   app.all('/v1/projects/:projectId/personal-agents/:agentId/event-triggers/:triggerId/fires', c => personalAgentEventTriggerApi.fetch(c.req.raw));
   app.post('/v1/projects/:projectId/personal-agents/:agentId/schedules', async c => {

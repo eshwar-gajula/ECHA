@@ -328,7 +328,7 @@ test('delegated-agent activity requests use an encoded project route and authent
     parentTitle: 'Parent task', objective: 'Run the checks', specialist: 'testing', state: 'running',
     createdAt: '2026-12-12T00:00:00.000Z', updatedAt: '2026-12-12T00:01:00.000Z',
     progress: { completed: 0, total: 1 }, currentStep: 'Run the tests',
-    latestEventType: 'task.plan-step-started', latestEventAt: '2026-12-12T00:01:00.000Z' }], truncated: false };
+    latestEventType: 'task.plan-step-started', latestEventAt: '2026-12-12T00:01:00.000Z' }], truncated: false, nextCursor: null };
   globalThis.fetch = (async (input, init) => {
     requestPath = String(input);
     authorization = new Headers(init?.headers).get('authorization') ?? '';
@@ -340,6 +340,8 @@ test('delegated-agent activity requests use an encoded project route and authent
   assert.equal(requestPath, '/v1/projects/project%20%2F%20one/agent-activity');
   assert.equal(authorization, ("Bearer " + "agent-runs-token"));
   assert.equal(cache, 'no-store');
+  await createApi('agent-runs-token').agentRunActivity('project / one', undefined, 'a_b-1');
+  assert.equal(requestPath, '/v1/projects/project%20%2F%20one/agent-activity?cursor=a_b-1&limit=50');
 });
 
 test('model discovery retains only server-advertised reasoning effort metadata', async () => {

@@ -58,8 +58,10 @@ export type ActivityCenterProps = {
   agentRuns?: readonly AgentRunActivity[];
   agentRunsTruncated?: boolean;
   agentRunsLoading?: boolean;
+  agentRunsLoadingMore?: boolean;
   agentRunsError?: string | null;
   onRetryAgentRuns?: () => void;
+  onLoadMoreAgentRuns?: () => void;
   inboxItems: readonly ActivityInboxItem[];
   focusedQuestionId?: string | null;
   isLoading?: boolean;
@@ -110,7 +112,7 @@ function stateLabel(task: ActivityTask): string {
 
 export function ActivityCenter({
   view, events, tasks, artifacts = [], agentRuns = [], agentRunsTruncated = false, agentRunsLoading = false,
-  agentRunsError = null, onRetryAgentRuns, inboxItems, isLoading = false, taskStatesLoading = false, taskStatesError = false, error = null, streamStatus = 'idle',
+  agentRunsError = null, agentRunsLoadingMore = false, onRetryAgentRuns, onLoadMoreAgentRuns, inboxItems, isLoading = false, taskStatesLoading = false, taskStatesError = false, error = null, streamStatus = 'idle',
   onRetry, onRetryLiveUpdates, historyHasMore = false, historyLoading = false, historyLoadingMore = false, historyPageCount = 0, historyError = null, onLoadOlderActivity,
   onTaskSelect, onArtifactSelect, onReviewApproval, onOpenQuestion, onAnswerQuestion, onDismissQuestion, onContinueTask, onSaveNotificationReceipt, onCleanNotificationReceipt, focusedQuestionId = null
 }: ActivityCenterProps) {
@@ -544,7 +546,7 @@ export function ActivityCenter({
         onTaskActivity={showTaskActivity} loading={taskStatesLoading} error={taskStatesError} />
       <ActivityDecisions items={inboxItems} tasks={tasks} events={recentEvents} onReview={onReviewApproval} onAnswerQuestion={onOpenQuestion} />
       <ActivitySpecialists runs={agentRuns} events={recentEvents} tasks={tasks} truncated={agentRunsTruncated} loading={agentRunsLoading}
-        error={agentRunsError} onRetry={onRetryAgentRuns} onTaskSelect={onTaskSelect} />
+        loadingMore={agentRunsLoadingMore} onLoadMore={onLoadMoreAgentRuns} error={agentRunsError} onRetry={onRetryAgentRuns} onTaskSelect={onTaskSelect} />
       <div className="activity-columns">
       <section className="activity-section activity-feed-section" aria-labelledby="event-list-title">
         <div className="activity-section-heading"><div><p className="activity-eyebrow">LATEST UPDATES</p><h2 id="event-list-title" ref={timelineHeadingRef} tabIndex={-1}>Activity timeline</h2></div>

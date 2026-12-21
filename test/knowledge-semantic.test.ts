@@ -74,6 +74,36 @@ test('changed model or source generation invalidates vectors and a concurrent sy
   } finally { f.close(); }
 });
 
+test('knowledge status rejects corrupt vectors and stale source versions', async () => {
+  const f = fixture();
+  try {
+    f.sync(f.project.id, [document('a.md', 'A vehicle.')]);
+    await f.index.build(f.project.id);
+    assert.equal((await f.index.status(f.project.id)).state, 'ready');
+    const invalid = Buffer.alloc(8); invalid.writeFloatLE(NaN);
+    for (const bytes of [Buffer.alloc(8), Buffer.alloc(1), invalid]) {
+      f.store.db.prepare('UPDATE knowledge_semantic_chunks SET vector=? WHERE project_id=?').run(bytes, f.project.id);
+      assert.equal((await f.index.status(f.project.id)).state, 'stale');
+    }
+    await f.index.build(f.project.id);
+    f.store.db.prepare('UPDATE knowledge_semantic_chunks SET sha256=? WHERE project_id=?').run('b'.repeat(64), f.project.id);
+    assert.equal((await f.index.status(f.project.id)).state, 'stale');
+  } finally { f.close(); }
+});
+
+test('knowledge status rechecks generation after asynchronous model discovery', async () => {
+  const f = fixture();
+  try {
+    f.sync(f.project.id, [document('a.md', 'A vehicle.')]);
+    await f.index.build(f.project.id);
+    const delayed = new KnowledgeSemanticIndex(f.store, { ...f.client, async resolveIdentity() {
+      f.sync(f.project.id, [document('a.md', 'A changed vehicle.')]);
+      return identity;
+    } });
+    assert.equal((await delayed.status(f.project.id)).state, 'stale');
+  } finally { f.close(); }
+});
+
 test('a concurrent same-generation index rebuild cannot score a query using another model digest', async () => {
   const f = fixture();
   try {

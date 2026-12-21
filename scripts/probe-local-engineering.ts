@@ -8,6 +8,7 @@ import { Harness } from '../src/harness.js';
 import { ModelRegistry } from '../src/models.js';
 import { loadNativeWorkspaceAddon } from '../src/native-workspace.js';
 import { Store } from '../src/storage.js';
+import { applyWorkspaceExactEdits } from '../src/workspace-exact-edits.js';
 
 // Explicit opt-in. Only the synthetic fixture is sent to a loopback model.
 const endpoint = process.env.ECHA_PROBE_ENGINEERING_URL, model = process.env.ECHA_PROBE_ENGINEERING_MODEL;
@@ -18,11 +19,18 @@ if (!process.argv.includes('--run-local-engineering') || !endpoint || !model ||
 }
 const addon = loadNativeWorkspaceAddon();
 if (!addon) throw new Error('Native workspace access is required.');
+const multiEdit = process.argv.includes('--multi-edit');
+let observedMultiEdit = false;
+const observedCalls: string[] = [];
+const observedErrors = new Set<string>();
 const directory = await mkdtemp(join(tmpdir(), 'echa-engineering-probe-'));
 const workspace = join(directory, 'workspace'), previousRoot = process.env.ECHA_WORKSPACE_ROOT;
-const original = 'export function add(a: number, b: number): number { return a - b; }\n';
-const updated = 'export function add(a: number, b: number): number { return a + b; }\n';
-const testSource = "import test from 'node:test'; import assert from 'node:assert/strict'; import { add } from './math.ts'; test('addition', () => { assert.equal(add(3, 4), 7); assert.equal(add(-2, 2), 0); });\n";
+const original = 'export function add(a: number, b: number): number { return a - b; }\n' +
+  (multiEdit ? 'export function multiply(a: number, b: number): number { return a + b; }\n' : '');
+const updated = 'export function add(a: number, b: number): number { return a + b; }\n' +
+  (multiEdit ? 'export function multiply(a: number, b: number): number { return a * b; }\n' : '');
+const testSource = "import test from 'node:test'; import assert from 'node:assert/strict'; import * as math from './math.ts'; test('arithmetic', () => { assert.equal(math.add(3, 4), 7); assert.equal(math.add(-2, 2), 0);" +
+  (multiEdit ? ' assert.equal(math.multiply(3, 4), 12); assert.equal(math.multiply(-2, 2), -4);' : '') + ' });\n';
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const store = new Store(':memory:');
 const registry = new ModelRegistry([{ id: 'ollama-custom', kind: 'local', baseUrl: endpoint.replace(/\/$/u, '') + '/v1' }],
@@ -42,8 +50,30 @@ const registry = new ModelRegistry([{ id: 'ollama-custom', kind: 'local', baseUr
       if (body.model !== model || !Array.isArray(body.tools)) throw new Error('PROBE_NETWORK_DENIED');
       body.tools = body.tools.filter(tool => ['workspace_readText', 'workspace_proposeEdit', 'task_recordCompletion'].includes(tool.function?.name ?? ''));
       outbound = new Request(request, { body: JSON.stringify(body) });
+      if (multiEdit) {
+        const messages = (body as { messages?: Array<{ role?: string; content?: string }> }).messages ?? [];
+        for (const message of messages) {
+          if (message.role !== 'tool' || typeof message.content !== 'string') continue;
+          try {
+            const value = JSON.parse(message.content) as { error?: unknown };
+            if (typeof value.error === 'string' && /^[A-Z_]{3,80}$/u.test(value.error)) observedErrors.add(value.error);
+          } catch { /* Only bounded error codes are recorded. */ }
+        }
+      }
     }
     const response = await fetch(outbound, { redirect: 'error' });
+    if (multiEdit && url.pathname === '/v1/chat/completions' && response.ok) {
+      const completion = await response.clone().json() as { choices?: Array<{ message?: { tool_calls?: Array<{ function?: { name?: string; arguments?: string } }> } }> };
+      for (const call of completion.choices?.[0]?.message?.tool_calls ?? []) {
+        if (typeof call.function?.name === 'string' && /^[A-Za-z_]{1,80}$/u.test(call.function.name)) observedCalls.push(call.function.name);
+        if (call.function?.name !== 'workspace_proposeEdit' || typeof call.function.arguments !== 'string') continue;
+        try {
+          const args = JSON.parse(call.function.arguments) as { path?: unknown; expectedSha256?: unknown; edits?: unknown };
+          if (args.path === 'math.ts' && args.expectedSha256 === hash(original) && Array.isArray(args.edits) && args.edits.length >= 2 &&
+              applyWorkspaceExactEdits(original, args.edits) === updated) observedMultiEdit = true;
+        } catch { /* Invalid tool arguments do not count as multi-edit evidence. */ }
+      }
+    }
     if (url.pathname === '/v1/models' && response.ok) {
       const catalog = await response.json() as { data?: Array<{ id?: string }> };
       return Response.json({ data: Array.isArray(catalog.data) ? catalog.data.filter(entry => entry.id === model) : [] });
@@ -58,7 +88,9 @@ try {
   await writeFile(join(workspace, 'math.test.mjs'), testSource, { flag: 'wx' });
   process.env.ECHA_WORKSPACE_ROOT = workspace;
   const project = store.createProject('Synthetic engineering probe');
-  const task = store.createTask(project.id, 'Fix the addition bug in math.ts. Read math.ts using workspace.readText first to obtain its SHA-256. Use path "math.ts" for both tool calls. Use workspace_proposeEdit with oldText and newText, and do not use workspace_proposePatch. Propose a patch replacing exactly "return a - b;" with "return a + b;" in that file, preserving all other content including whitespace and the final newline. The complete replacement is one line: export function add(a: number, b: number): number { return a + b; } followed by a newline. Use raw file content without Markdown fences. Save the proposal for user review, then record completion. Do not apply the patch yourself.');
+  const task = store.createTask(project.id, multiEdit
+    ? 'Fix both arithmetic bugs in math.ts. Read math.ts using workspace_readText first to obtain its SHA-256. Then call workspace_proposeEdit with path math.ts, that expectedSha256, and an edits array of exactly two objects. First object: oldText is "export function add(a: number, b: number): number { return a - b; }" and newText is "export function add(a: number, b: number): number { return a + b; }". Second object: oldText is "export function multiply(a: number, b: number): number { return a + b; }" and newText is "export function multiply(a: number, b: number): number { return a * b; }". Both edits use the original file. Save the proposal for review, then call task_recordCompletion. Do not apply it yourself.'
+    : 'Fix the addition bug in math.ts. Read math.ts using workspace_readText first to obtain its SHA-256. Then call workspace_proposeEdit with path math.ts, that expectedSha256, oldText "return a - b;" and newText "return a + b;". Supply only those exact text fragments, without Markdown or surrounding text. Preserve all other content. Save the proposal for review, then call task_recordCompletion. Do not apply the patch yourself.');
   const harness = new Harness(store, registry, workspace, undefined, undefined, addon);
   app = createApi(store, token, registry, undefined, harness);
   const run = () => harness.runNext(project.id, { privacy: 'local-only', model, providerId: 'ollama-custom',
@@ -73,7 +105,9 @@ try {
     clarificationCount++;
     const answer = await app.request(`/v1/projects/${project.id}/tasks/${task.id}/questions/${question.id}/answer`, {
       method: 'POST', headers: { ...headers, 'idempotency-key': `fixture-answer-${clarificationCount}` },
-      body: JSON.stringify({ revision: question.revision, answer: 'The task is fully specified. Read math.ts, propose only replacing return a - b; with return a + b;, then record completion. Do not apply it.' })
+      body: JSON.stringify({ revision: question.revision, answer: multiEdit
+        ? 'The task is fully specified. Read math.ts and submit both exact replacements in one edits array, using the original function text for each. Record completion without applying.'
+        : 'The task is fully specified. Read math.ts, propose only replacing return a - b; with return a + b;, then record completion. Do not apply it.' })
     });
     assert.equal(answer.status, 200);
     result = await run();
@@ -90,7 +124,8 @@ try {
     throw new Error(`ENGINEERING_AGENT_${result?.state ?? 'missing'}_${category}_proposals_${proposed}_reads_${reads}`);
   }
   const proposals = store.db.prepare('SELECT id FROM patch_proposals WHERE project_id=? AND task_id=?').all(project.id, task.id) as Array<{ id: string }>;
-  assert.equal(proposals.length, 1, 'Exactly one proposal is required.');
+  assert.equal(proposals.length, 1, `Exactly one proposal is required. Calls: ${observedCalls.join(',')}; errors: ${[...observedErrors].join(',')}`);
+  if (multiEdit) assert.equal(observedMultiEdit, true, 'The model must submit an edits array with multiple replacements.');
   const proposal = store.getPatchProposal(project.id, proposals[0]!.id)!;
   assert.equal(proposal.path, 'math.ts'); assert.equal(proposal.originalSha256, hash(original));
   if (proposal.updatedSha256 !== hash(updated)) {
@@ -134,7 +169,7 @@ try {
   assert.equal(verified.status, 200);
   const final = await verified.json() as { state: string };
   assert.equal(final.state, 'completed', 'Independent verification must accept the current claimed files.');
-  console.log(JSON.stringify({ passed: true, evidence: 'live-local-model', proposalReviewed: true, patchApplied: true,
+  console.log(JSON.stringify({ passed: true, evidence: 'live-local-model', multiEdit, proposalReviewed: true, patchApplied: true,
     isolatedNodeTests: true, typescriptLint: true, typescriptBuild: true, independentReview: true, clarificationCount, isolatedContainerTests: true }));
 } finally {
   if (previousRoot === undefined) delete process.env.ECHA_WORKSPACE_ROOT; else process.env.ECHA_WORKSPACE_ROOT = previousRoot;

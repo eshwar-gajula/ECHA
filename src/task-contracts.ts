@@ -1,4 +1,5 @@
 import { Type, type Static } from 'typebox';
+import { personalAgentMemoryOpenApiPaths } from './personal-agent-memory.js';
 import { realtimeStatusSchema, realtimeSessionSchema } from './openai-realtime.js';
 import { workspaceVerificationReceiptSchema } from './workspace-verification-receipt.js';
 import { workspaceVerificationFreshnessSchema } from './workspace-verification-freshness.js';
@@ -587,6 +588,7 @@ export function generateGatewayOpenApi() {
           components: Type.Record(Type.String(), Type.Unknown()), paths: Type.Record(Type.String(), Type.Unknown()) },
           { additionalProperties: false })), ...errors(401) } } },
       ...modelOpenApiPaths,
+      ...personalAgentMemoryOpenApiPaths,
       ...artifactSearchOpenApiPaths,
       ...codexOpenApiPaths,
       ...systemRuntimeOpenApiPaths,
@@ -602,8 +604,10 @@ export function generateGatewayOpenApi() {
       ...documentOpenApiPaths,
       ...imageProcessingOpenApiPaths,
       '/v1/projects/{projectId}/agent-activity': { parameters: projectParams, get: {
-        operationId: 'listProjectAgentActivity', description: 'Returns bounded specialist assignment activity for the selected project.',
-        responses: { 200: response('Project specialist activity', agentRunActivityResponseSchema), ...errors(404, 502) } } },
+        operationId: 'listProjectAgentActivity', description: 'Returns specialist assignments in immutable creation order. Continue with the project-bound nextCursor.',
+        parameters: [{ name: 'cursor', in: 'query', schema: { type: 'string', maxLength: 512 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } }],
+        responses: { 200: response('Project specialist activity', agentRunActivityResponseSchema), ...errors(400, 404, 502) } } },
       ...projectEventOpenApiPaths,
       ...projectArtifactOpenApiPaths,
       ...projectImageAssetOpenApiPaths,

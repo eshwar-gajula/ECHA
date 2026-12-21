@@ -152,10 +152,15 @@ export class KnowledgeRefresh {
         const allowedAfter = await realpath(resolve(await this.options.allowedRoot()));
         if (allowed !== allowedAfter || !same(current, await captureKnowledgeRootIdentity(root.path))) throw new Error('KNOWLEDGE_ROOT_CHANGED');
         signal.throwIfAborted();
-        const hashes = this.store.db.prepare('SELECT relative_path AS path,sha256 FROM knowledge_documents WHERE project_id=?')
-          .all(root.projectId) as Array<{ path: string; sha256: string }>;
-        const indexed = new Map(hashes.map(row => [row.path, row.sha256]));
-        if (indexed.size !== documents.length || documents.some(doc => indexed.get(doc.path) !== doc.sha256)) {
+        const rows = this.store.db.prepare('SELECT relative_path AS path,sha256,modified_at AS modifiedAt FROM knowledge_documents WHERE project_id=?')
+          .all(root.projectId) as Array<{ path: string; sha256: string; modifiedAt: string }>;
+        const indexed = new Map(rows.map(row => [row.path, row]));
+        // A touch or restored file can change attribution metadata without
+        // changing its bytes. Publish that metadata on the next approved scan.
+        if (indexed.size !== documents.length || documents.some(doc => {
+          const previous = indexed.get(doc.path);
+          return !previous || previous.sha256 !== doc.sha256 || previous.modifiedAt !== doc.modifiedAt;
+        })) {
           this.store.syncKnowledgeDocuments(root.projectId, current.path, documents, root.generation, root.approvalId);
         }
         if (watch.state === 'retrying') this.store.recordKnowledgeRefreshActivity(root.projectId, 'recovered');

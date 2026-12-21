@@ -28,7 +28,8 @@ export const agentRunActivityItemSchema = Type.Object({
 
 export const agentRunActivityResponseSchema = Type.Object({
   items: Type.Array(agentRunActivityItemSchema, { maxItems: 100 }),
-  truncated: Type.Boolean()
+  truncated: Type.Boolean(),
+  nextCursor: Type.Union([Type.String({ minLength: 1, maxLength: 512, pattern: '^[A-Za-z0-9_-]+$' }), Type.Null()])
 }, { additionalProperties: false });
 
 export type AgentRunActivity = Static<typeof agentRunActivityItemSchema>;

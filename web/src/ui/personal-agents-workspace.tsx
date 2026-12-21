@@ -10,6 +10,7 @@ import { PersonalAgentStopControl } from './personal-agent-stop-control';
 import { PersonalAgentScheduleHistory } from './personal-agent-schedule-history';
 import { PersonalAgentTriggerHistory } from './personal-agent-trigger-history';
 import { PersonalAgentTriggerNotifications } from './personal-agent-trigger-notifications';
+import { PersonalAgentMemoryPanel } from './personal-agent-memory';
 
 type ApiClient = ReturnType<typeof createApi>;
 
@@ -536,6 +537,7 @@ export function PersonalAgentsWorkspace({ client, projectId, initialAgentId = nu
             <p className="personal-agent-profile-note">Profile changes apply to new tasks. Saved tasks keep the goal and privacy they had when created. Pausing or archiving prevents queued tasks from starting and requests cancellation for active work; a provider call may still finish if it cannot be interrupted.</p>
           </section>
 
+          <PersonalAgentMemoryPanel key={`${selectedAgent.projectId}:${selectedAgent.id}`} client={client} projectId={selectedAgent.projectId} agentId={selectedAgent.id} />
           <section className="personal-agents-panel" aria-labelledby="agent-task-title">
             <div className="personal-agents-panel-heading"><div><p className="personal-agents-eyebrow">PERSISTENT TASKS</p><h2 id="agent-task-title">Task history</h2></div><span className="personal-agents-count">{tasks.length} saved</span></div>
             <p className="personal-agent-task-intro">Each task stays attached to this identity. ECHA restores its saved task state after a restart. You can separately allow an eligible local task to run while the app is closed.</p>

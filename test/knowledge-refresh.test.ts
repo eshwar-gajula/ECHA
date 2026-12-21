@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -105,6 +105,32 @@ test('clear and disable reject an in-flight refresh publication', async () => {
     const active = refresh.tick(); store.clearKnowledgeIndex(project.id); await active;
     assert.equal(store.getKnowledgeIndex(project.id)?.rootPath, null);
     assert.equal(refresh.status(project.id).enabled, false);
+  } finally { await refresh.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
+test('approved refresh updates attribution for a touched file without changing its hash', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-refresh-touch-')), root = join(dir, 'workspace');
+  mkdirSync(root);
+  const file = join(root, 'source.md');
+  writeFileSync(file, 'Observable latency is 24 ms.');
+  utimesSync(file, new Date('2024-01-01T00:00:00Z'), new Date('2024-01-01T00:00:00Z'));
+  const store = new Store(':memory:'), project = store.createProject('Touch');
+  let now = 0;
+  const refresh = new KnowledgeRefresh(store, { allowedRoot: async () => dir, intervalMs: 1000, now: () => now });
+  try {
+    await synchronizeProjectKnowledge(store, project.id, root, { allowedRoot: dir });
+    const before = store.searchKnowledgeDocuments(project.id, 'latency')![0]!;
+    await refresh.enable(project.id, store.getKnowledgeSyncGeneration(project.id)!);
+    await refresh.tick();
+    const generation = store.getKnowledgeSyncGeneration(project.id);
+    utimesSync(file, new Date('2025-01-01T00:00:00Z'), new Date('2025-01-01T00:00:00Z'));
+    now += 1000;
+    await refresh.tick();
+    const after = store.searchKnowledgeDocuments(project.id, 'latency')![0]!;
+    assert.equal(after.sha256, before.sha256);
+    assert.equal(after.sourceId, before.sourceId);
+    assert.equal(after.modifiedAt, '2025-01-01T00:00:00.000Z');
+    assert.notEqual(store.getKnowledgeSyncGeneration(project.id), generation);
   } finally { await refresh.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
 });
 

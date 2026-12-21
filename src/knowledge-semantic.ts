@@ -59,15 +59,48 @@ export class KnowledgeSemanticIndex {
   }
 
   async status(projectId: string, signal?: AbortSignal): Promise<SemanticIndexStatus> {
-    const generation = this.store.getKnowledgeSyncGeneration(projectId);
-    if (generation === undefined) throw new Error('PROJECT_NOT_FOUND');
-    const row = this.row(projectId);
-    if (!row) return { state: 'missing', configured: !!this.client, ...(this.configurationError ? { configurationError: true } : {}) };
-    const details = { configured: !!this.client, ...(this.configurationError ? { configurationError: true } : {}),
-      model: row.model, dimensions: row.dimensions, chunks: row.chunks, indexedAt: row.indexedAt };
-    if (!this.client || generation !== row.generation) return { state: 'stale', ...details };
+    signal?.throwIfAborted();
+    const inspect = () => {
+      const generation = this.store.getKnowledgeSyncGeneration(projectId);
+      if (generation === undefined) throw new Error('PROJECT_NOT_FOUND');
+      const row = this.row(projectId);
+      const configuration = { configured: !!this.client, ...(this.configurationError ? { configurationError: true } : {}) };
+      if (!row) return { status: { state: 'missing', ...configuration } as SemanticIndexStatus };
+      const details = { ...configuration, model: row.model, dimensions: row.dimensions, chunks: row.chunks, indexedAt: row.indexedAt };
+      let valid = !!this.client && generation === row.generation && Number.isSafeInteger(row.dimensions) &&
+        row.dimensions >= 1 && row.dimensions <= 8192 && row.chunks >= 1 && row.chunks <= MAX_CHUNKS && row.chunks * row.dimensions <= MAX_FLOATS;
+      if (valid) {
+        // Avoid loading oversized corrupt blobs. Every chunk must still refer to
+        // the current project document version and contain a usable vector.
+        const chunks = this.store.db.prepare(`SELECT c.sha256,d.sha256 AS documentHash,c.start_line AS startLine,c.end_line AS endLine,
+          CASE WHEN length(c.vector)=? THEN c.vector ELSE NULL END AS vector
+          FROM knowledge_semantic_chunks c LEFT JOIN knowledge_documents d ON d.id=c.document_id AND d.project_id=c.project_id
+          WHERE c.project_id=? LIMIT ?`).all(row.dimensions * 4, projectId, MAX_CHUNKS + 1) as Array<{
+            sha256: string; documentHash: string | null; startLine: number; endLine: number; vector: Uint8Array | null }>;
+        valid = chunks.length === row.chunks && chunks.every(chunk => {
+          if (!chunk.documentHash || chunk.sha256 !== chunk.documentHash || !Number.isSafeInteger(chunk.startLine) || chunk.startLine < 1 ||
+              !Number.isSafeInteger(chunk.endLine) || chunk.endLine < chunk.startLine || chunk.endLine - chunk.startLine >= 40 ||
+              !chunk.vector || chunk.vector.byteLength !== row.dimensions * 4) return false;
+          const bytes = Buffer.from(chunk.vector);
+          let nonzero = false;
+          for (let i = 0; i < row.dimensions; i++) {
+            const value = bytes.readFloatLE(i * 4);
+            if (!Number.isFinite(value) || Math.abs(value) > 1e6) return false;
+            if (value !== 0) nonzero = true;
+          }
+          return nonzero;
+        });
+      }
+      return { status: { state: valid ? 'ready' : 'stale', ...details } as SemanticIndexStatus, row };
+    };
+    const initial = inspect();
+    if (!this.client || initial.status.state !== 'ready') return initial.status;
     const identity = await this.client.resolveIdentity(signal);
-    return { state: sameIdentity(identity, row) ? 'ready' : 'stale', ...details };
+    signal?.throwIfAborted();
+    // The index or its source generation may change while discovery awaits.
+    const current = inspect();
+    if (current.status.state !== 'ready' || !current.row) return current.status;
+    return { ...current.status, state: sameIdentity(identity, current.row) ? 'ready' : 'stale' };
   }
 
   async build(projectId: string, signal?: AbortSignal): Promise<SemanticIndexStatus> {

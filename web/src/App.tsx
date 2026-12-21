@@ -687,7 +687,7 @@ export function App() {
     retry: false
   });
   const personalAgentActivityQuery = useQuery(personalAgentActivityQueryOptions(client, activeProjectId));
-  const agentRunActivityQuery = useQuery(agentRunActivityQueryOptions(client, activeProjectId, primaryView === 'activity'));
+  const agentRunActivityQuery = useInfiniteQuery(agentRunActivityQueryOptions(client, activeProjectId, primaryView === 'activity'));
   const personalAgentNameByTaskId = new Map((personalAgentActivityQuery.data?.items ?? []).map(item => [item.taskId, item.agentName]));
   const agentPresence = personalAgentPresence(activeProjectId, personalAgents.length, personalAgentActivityQuery.data?.items ?? [],
     backgroundDaemonQuery.data, personalAgentsQuery.isLoading || personalAgentActivityQuery.isLoading,
@@ -3735,8 +3735,10 @@ export function App() {
           {primaryView === 'activity' && <ActivityCenter key={`activity:${activeProjectId ?? 'none'}`} view="activity" events={activityEvents}
             artifacts={projectContentArtifacts} onArtifactSelect={openProjectArtifact}
             tasks={tasks.map(task => ({ id: task.id, title: task.objective, state: task.state, updatedAt: task.updatedAt, agentName: personalAgentNameByTaskId.get(task.id) }))}
-            agentRuns={agentRunActivityQuery.data?.items ?? []} agentRunsTruncated={agentRunActivityQuery.data?.truncated ?? false}
+            agentRuns={agentRunActivityQuery.data?.pages.flatMap(page => page.items) ?? []} agentRunsTruncated={agentRunActivityQuery.hasNextPage ?? false}
             agentRunsLoading={agentRunActivityQuery.isLoading}
+            agentRunsLoadingMore={agentRunActivityQuery.isFetchingNextPage}
+            onLoadMoreAgentRuns={() => { if (agentRunActivityQuery.hasNextPage && !agentRunActivityQuery.isFetchingNextPage) void agentRunActivityQuery.fetchNextPage(); }}
             agentRunsError={agentRunActivityQuery.isError ? friendlyError(agentRunActivityQuery.error) : null}
             onRetryAgentRuns={() => { void agentRunActivityQuery.refetch(); }}
             inboxItems={activityInbox} onOpenQuestion={openInboxQuestion} streamStatus={activityStreamStatus} isLoading={recentEventsQuery.isLoading || tasksQuery.isLoading || inboxQuery.isLoading}

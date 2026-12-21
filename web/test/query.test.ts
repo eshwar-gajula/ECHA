@@ -306,19 +306,46 @@ test('delegated-agent activity stays project scoped, forwards cancellation, and 
     latestEventType: 'task.plan-step-started', latestEventAt: '2026-12-12T00:01:00.000Z' };
   const client = createClient({ agentRunActivity: async (projectId, signal) => {
     calls.push({ projectId, signal });
-    return { items: [item], truncated: false };
+    return { items: [item], truncated: false, nextCursor: null };
   } });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
     assert.equal(agentRunActivityQueryOptions(client, 'project-a', false).enabled, false);
     const options = agentRunActivityQueryOptions(client, 'project-a');
     assert.equal(options.enabled, true);
-    const result = await queryClient.fetchQuery(options);
-    assert.deepEqual(result.items, [item]);
+    const result = await queryClient.fetchInfiniteQuery(options);
+    assert.deepEqual(result.pages[0]?.items, [item]);
     assert.deepEqual(queryClient.getQueryData(queryKeys.agentRuns('project-a')), result);
     assert.deepEqual(calls.map(call => call.projectId), ['project-a']);
     assert.ok(calls[0]?.signal instanceof AbortSignal);
     assert.equal(typeof options.refetchInterval, 'function', 'Activity refreshes from durable task state while it is open.');
+  } finally { queryClient.clear(); }
+});
+
+test('specialist history follows project-scoped cursors and rejects invalid continuation pages', async () => {
+  const calls: Array<{ projectId: string; cursor?: string; signal?: AbortSignal }> = [];
+  const item = (index: number) => ({ assignmentId: `assignment-${index}`, parentTaskId: 'parent', childTaskId: `child-${index}`,
+    parentTitle: 'Parent', objective: `Check ${index}`, specialist: 'testing' as const, state: 'completed' as const,
+    createdAt: '2026-12-12T00:00:00.000Z', updatedAt: '2026-12-12T00:00:00.000Z', progress: null,
+    currentStep: null, latestEventType: null, latestEventAt: null });
+  const client = createClient({ agentRunActivity: async (projectId, signal, cursor) => {
+    calls.push({ projectId, signal, cursor });
+    return cursor ? { items: [item(50)], truncated: false, nextCursor: null }
+      : { items: Array.from({ length: 50 }, (_, index) => item(index)), truncated: true, nextCursor: 'cursor-1' };
+  } });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    const options = agentRunActivityQueryOptions(client, 'project-a');
+    const first = await queryClient.fetchInfiniteQuery(options);
+    const cursor = options.getNextPageParam(first.pages[0]!, first.pages, first.pageParams[0], first.pageParams);
+    assert.equal(cursor, 'cursor-1');
+    const page = await options.queryFn({ pageParam: cursor, signal: new AbortController().signal } as never);
+    assert.equal(page.items[0]?.assignmentId, 'assignment-50');
+    assert.deepEqual(calls.map(({ projectId, cursor }) => [projectId, cursor]), [['project-a', undefined], ['project-a', 'cursor-1']]);
+    assert.ok(calls.every(call => call.signal instanceof AbortSignal));
+    const broken = createClient({ agentRunActivity: async () => ({ items: [item(1)], truncated: true, nextCursor: 'cursor-1' }) });
+    await assert.rejects(queryClient.fetchInfiniteQuery(agentRunActivityQueryOptions(broken, 'project-b')), /ECHA_AGENT_ACTIVITY_INVALID/u);
+    assert.equal(queryClient.getQueryData(queryKeys.agentRuns('project-b')), undefined);
   } finally { queryClient.clear(); }
 });
 

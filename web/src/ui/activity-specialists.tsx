@@ -18,9 +18,9 @@ export function filterSpecialistRuns(runs: readonly AgentRunActivity[], state: '
     terms.every(term => [run.objective, run.parentTitle, specialistLabel(run.specialist), labels[run.state]].join(' ').toLocaleLowerCase().includes(term)));
 }
 
-export function ActivitySpecialists({ runs, events, tasks, truncated, loading, error, onRetry, onTaskSelect }: {
+export function ActivitySpecialists({ runs, events, tasks, truncated, loading, loadingMore = false, error, onRetry, onLoadMore, onTaskSelect }: {
   runs: readonly AgentRunActivity[]; events: readonly ActivityEvent[]; tasks: readonly ActivityTask[];
-  truncated: boolean; loading: boolean; error: string | null; onRetry?: () => void; onTaskSelect?: (id: string) => void;
+  truncated: boolean; loading: boolean; loadingMore?: boolean; error: string | null; onRetry?: () => void; onLoadMore?: () => void; onTaskSelect?: (id: string) => void;
 }) {
   const [search, setSearch] = useState('');
   const [state, setState] = useState<'all' | 'open' | 'finished'>('all');
@@ -32,9 +32,9 @@ export function ActivitySpecialists({ runs, events, tasks, truncated, loading, e
   const openCount = runs.filter(run => openStates.has(run.state)).length;
   useLayoutEffect(() => {
     if (focusIndex.current === null) return;
-    list.current?.querySelectorAll<HTMLElement>('.activity-agent-run h3')[focusIndex.current]?.focus();
-    focusIndex.current = null;
-  }, [limit]);
+    const target = list.current?.querySelectorAll<HTMLElement>('.activity-agent-run h3')[focusIndex.current];
+    if (target) { target.focus(); focusIndex.current = null; }
+  }, [limit, runs]);
   return <section className="activity-section activity-agent-runs" aria-labelledby="agent-run-list-title" aria-busy={loading}>
     <div className="activity-section-heading"><div><p className="activity-eyebrow">SPECIALIST WORK</p><h2 id="agent-run-list-title">Agents at work</h2></div>
       <span className="activity-count" aria-label={`${openCount} loaded specialist assignments open`}>{openCount} open</span></div>
@@ -88,7 +88,10 @@ export function ActivitySpecialists({ runs, events, tasks, truncated, loading, e
       {visible.length > limit && <button type="button" className="activity-secondary-button" onClick={() => {
         focusIndex.current = limit; setLimit(value => value + pageSize);
       }}>Show more specialist assignments</button>}
-      {truncated && <p className="activity-approval-note">The server returned a limited set of recent assignments. Search and filters apply to loaded assignments.</p>}
+      {truncated && <><p className="activity-approval-note">Search and filters apply to loaded assignments. Load older assignments to expand the results.</p>
+        {onLoadMore && <button type="button" className="activity-secondary-button" disabled={loadingMore} onClick={() => {
+          focusIndex.current = visible.length; setLimit(value => Math.max(value, visible.length + pageSize)); onLoadMore();
+        }}>{loadingMore ? 'Loading older assignments…' : 'Load older specialist assignments'}</button>}</>}
     </>}
   </section>;
 }

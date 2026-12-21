@@ -21,11 +21,12 @@ test('search combines role, parent and status with open and finished filters', (
 });
 
 test('specialist activity exposes the loaded count and continuation without rendering every row', () => {
-  const html = renderToStaticMarkup(createElement(ActivitySpecialists, { runs, events: [], tasks: [], truncated: true, loading: false, error: null }));
+  const html = renderToStaticMarkup(createElement(ActivitySpecialists, { runs, events: [], tasks: [], truncated: true, loading: false, error: null, onLoadMore: () => {} }));
   assert.match(html, /Showing 12 of 15 matching loaded assignments/u);
   assert.match(html, /Show more specialist assignments/u);
   assert.match(html, /Search specialists/u);
   assert.match(html, /Search and filters apply to loaded assignments/u);
+  assert.match(html, /Load older specialist assignments/u);
   assert.match(html, /aria-label="Open specialist task: Inspect component 0"/u);
   assert.doesNotMatch(html, /data-agent-assignment-id="assignment-12"/u);
 });

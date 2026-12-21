@@ -10,6 +10,7 @@ import { executeReadOnlyNativePlanStep } from './read-only-native-plan-step.js';
 import type { PlanDispatchPolicy } from './plan-ready-batch.js';
 import { assertProjectCodexAllowed, projectNativeStepLimit } from './project-execution-settings.js';
 import { composeNativePrompt, composeToolResultMessage } from './prompt-composition.js';
+import { personalAgentMemoryContext } from './personal-agent-memory.js';
 import { projectExecutionContext } from './context-projection.js';
 import { verifyStableWorkspaceEvidence } from './workspace-evidence-verification.js';
 import { reviewWorkspaceEvidence } from './independent-workspace-review.js';
@@ -798,7 +799,9 @@ export class Harness {
           hasRecoveryPacket: Boolean(recoveryPacket), hasSynthesis: Boolean(synthesisContext)
         },
         objective: planObjective(), savedProjectInstructions, answeredTaskQuestions, followUpContext,
-        recoveryPacket, synthesisContext, personalAgent, pluginGuidance, selectedSkill
+        recoveryPacket, synthesisContext, personalAgent,
+        personalAgentMemory: personalAgent ? personalAgentMemoryContext(this.store.db, projectId, current.id, executionPrivacy) : undefined,
+        pluginGuidance, selectedSkill
       });
       const initialObjective = `Objective:\n${planObjective()}`;
       const baseSystemPolicy = initialMessages[0]!.content;

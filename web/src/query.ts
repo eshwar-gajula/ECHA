@@ -261,17 +261,23 @@ export function personalAgentActivityQueryOptions(client: ApiClient | null, proj
 }
 
 export function agentRunActivityQueryOptions(client: ApiClient | null, projectId: string | null, enabled = true) {
-  return queryOptions({
+  return infiniteQueryOptions({
     queryKey: projectId ? queryKeys.agentRuns(projectId) : ['projects', 'none', 'agent-run-activity'] as const,
-    queryFn: async ({ signal }) => {
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ signal, pageParam }) => {
       if (!client || !projectId) throw new Error('ECHA_PROJECT_NOT_READY');
-      return client.agentRunActivity(projectId, signal);
+      const page = await client.agentRunActivity(projectId, signal, pageParam);
+      if (!page || !Array.isArray(page.items) || page.items.length > 50 || typeof page.truncated !== 'boolean' ||
+          (page.truncated ? typeof page.nextCursor !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/u.test(page.nextCursor) || page.nextCursor === pageParam || page.items.length !== 50 : page.nextCursor !== null) ||
+          new Set(page.items.map(item => item.assignmentId)).size !== page.items.length) throw new Error('ECHA_AGENT_ACTIVITY_INVALID');
+      return page;
     },
+    getNextPageParam: lastPage => lastPage.nextCursor ?? undefined,
     enabled: client !== null && projectId !== null && enabled,
     staleTime: 1_000,
     refetchOnWindowFocus: true,
     refetchInterval: query => {
-      const items = query.state.data?.items as readonly AgentRunActivity[] | undefined;
+      const items = query.state.data?.pages.flatMap(page => page.items) as readonly AgentRunActivity[] | undefined;
       return items?.some(item => activeTaskStates.has(item.state)) ? 2_000 : 15_000;
     },
     refetchIntervalInBackground: false

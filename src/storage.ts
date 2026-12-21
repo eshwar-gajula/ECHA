@@ -26,6 +26,7 @@ import { migrateResearchReportIdempotency } from './research-report-idempotency-
 import { migrateRemoteCompletions } from './remote-completion-migration.js';
 import { KNOWLEDGE_REFRESH_MIGRATION } from './knowledge-refresh-migration.js';
 import { MEMORY_RETRIEVAL_MIGRATION } from './memory-retrieval-migration.js';
+import { PERSONAL_AGENT_MEMORY_MIGRATION } from './personal-agent-memory.js';
 import { memoryFtsExpression, rankMemoryCandidates } from './memory-retrieval.js';
 import { migrateRemoteCancellations } from './remote-cancellation-migration.js';
 import { migrateRemoteClaims } from './remote-claim-migration.js';
@@ -1966,6 +1967,13 @@ export class Store {
         this.db.exec('PRAGMA user_version=89');
       });
     }
+    if (Number(this.db.prepare('PRAGMA user_version').get()?.user_version) === 89) {
+      this.transaction(() => this.db.exec(PERSONAL_AGENT_MEMORY_MIGRATION));
+    }
+    if (Number(this.db.prepare('PRAGMA user_version').get()?.user_version) === 90) {
+      this.transaction(() => this.db.exec(`CREATE INDEX IF NOT EXISTS agent_assignments_activity_order
+        ON agent_assignments(project_id,created_at DESC,id DESC); PRAGMA user_version=91;`));
+    }
   }
 
   private recoverTerminalSessions(): void {
@@ -2736,9 +2744,21 @@ export class Store {
   }
 
   /** A narrow project-scoped activity projection for delegated specialist tasks. */
-  listProjectAgentRunActivity(projectId: string, limit = 50): AgentRunActivityResponse | undefined {
+  listProjectAgentRunActivity(projectId: string, limit = 50, cursor?: string): AgentRunActivityResponse | undefined {
     if (!this.getProject(projectId)) return undefined;
     const boundedLimit = Math.max(1, Math.min(Number.isSafeInteger(limit) ? limit : 50, 100));
+    let after: { createdAt: string; id: string } | undefined;
+    if (cursor !== undefined) {
+      try {
+        if (cursor.length > 512 || !/^[A-Za-z0-9_-]+$/u.test(cursor)) throw new Error();
+        const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+        if (!Array.isArray(value) || value.length !== 3 || value[0] !== projectId ||
+            typeof value[1] !== 'string' || typeof value[2] !== 'string') throw new Error();
+        after = this.db.prepare('SELECT created_at AS createdAt,id FROM agent_assignments WHERE project_id=? AND created_at=? AND id=?')
+          .get(projectId, value[1], value[2]) as typeof after;
+        if (!after) throw new Error();
+      } catch { throw new Error('INVALID_AGENT_ACTIVITY_CURSOR'); }
+    }
     const rows = this.db.prepare(`SELECT a.id AS assignmentId,a.parent_task_id AS parentTaskId,
         a.child_task_id AS childTaskId,a.specialist,a.objective,
         p.objective AS parentTitle,c.state,c.created_at AS createdAt,c.updated_at AS updatedAt,
@@ -2753,8 +2773,9 @@ export class Store {
           json_extract(e.payload,'$.childTaskId')=a.child_task_id
         )
       )
-      WHERE a.project_id=?
-      ORDER BY c.updated_at DESC,a.created_at DESC,a.id DESC LIMIT ?`).all(projectId, boundedLimit + 1) as Array<{
+      WHERE a.project_id=? AND (? IS NULL OR (a.created_at,a.id)<(?,?))
+      ORDER BY a.created_at DESC,a.id DESC LIMIT ?`).all(projectId, after?.createdAt ?? null, after?.createdAt ?? null,
+        after?.id ?? '', boundedLimit + 1) as Array<{
         assignmentId: string; parentTaskId: string; childTaskId: string; specialist: AgentAssignmentRole;
         objective: string; parentTitle: string; state: TaskState; createdAt: string; updatedAt: string;
         latestEventType: string | null; latestEventAt: string | null;
@@ -2767,7 +2788,12 @@ export class Store {
       const current = plan.steps.find(step => ['running', 'ready', 'waiting'].includes(plan.readiness.get(step.id) ?? ''));
       return { ...row, progress: { completed, total: plan.steps.length }, currentStep: current?.objective ?? null };
     });
-    return { items, truncated };
+    const last = items.at(-1);
+    // Assignment creation time and ID never change when a task progresses.
+    const anchor = truncated && last ? this.db.prepare('SELECT created_at AS createdAt FROM agent_assignments WHERE project_id=? AND id=?')
+      .get(projectId, last.assignmentId) as { createdAt: string } | undefined : undefined;
+    const nextCursor = anchor && last ? Buffer.from(JSON.stringify([projectId, anchor.createdAt, last.assignmentId])).toString('base64url') : null;
+    return { items, truncated, nextCursor };
   }
 
   getPersonalAgentForTask(projectId: string, taskId: string): (PersonalAgent & { currentPrivacy: PersonalAgentPrivacy }) | undefined {
@@ -6486,7 +6512,11 @@ export class Store {
       if (run.children.some(child => ['queued', 'running', 'waiting', 'recovering'].includes(child.taskState))) return run;
       const allCancelled = run.children.every(child => child.taskState === 'cancelled');
       const allCompleted = run.children.every(child => child.taskState === 'completed');
-      const unresolvedConflicts = this.listAgentAssignmentConflicts(projectId, parentTaskId)
+      // A run owns only its selected children. Older assignments can disagree
+      // without changing the outcome of this independent run.
+      const selectedIds = new Set(run.children.map(child => child.assignmentId));
+      const selectedAssignments = this.listAgentAssignments(projectId, parentTaskId).filter(assignment => selectedIds.has(assignment.id));
+      const unresolvedConflicts = this.agentAssignmentConflictsForAssignments(projectId, parentTaskId, selectedAssignments)
         .some(conflict => conflict.status === 'unresolved');
       const interrupted = !!this.db.prepare(`SELECT 1 FROM events WHERE scope_id=? AND type='agent.supervisor-run-interrupted'
         AND json_extract(payload,'$.runId')=? LIMIT 1`).get(projectId, runId);

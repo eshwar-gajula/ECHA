@@ -155,6 +155,7 @@ export type PersonalAgent = { id: string; projectId: string; name: string; goal:
 export type NewPersonalAgent = { name: string; goal: string; personality?: string; instructions?: string; privacy?: Privacy };
 export type UpdatePersonalAgent = Partial<Pick<PersonalAgent, 'name' | 'goal' | 'personality' | 'instructions' | 'privacy' | 'state'>>;
 export type PersonalAgentScheduleRecurrence = { frequency: 'daily' } | { frequency: 'weekly'; weekdays: number[] };
+export type PersonalAgentMemory = { id: string; projectId: string; agentId: string; content: string; cloudAllowed: boolean; createdAt: string };
 export type PersonalAgentScheduleOccurrence = { id: string; localDateTime: string; dueAt: string | null;
   state: 'promoted' | 'skipped'; taskId: string | null; coalescedCount: number;
   coalescedThroughLocalDateTime: string | null; createdAt: string };
@@ -973,14 +974,22 @@ export function createApi(token: string) {
       request<{ agents: PersonalAgent[] }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agents`, { signal }),
     personalAgentActivity: (projectId: string, signal?: AbortSignal) =>
       request<{ items: PersonalAgentTaskActivity[]; truncated: boolean }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agent-activity`, { signal }),
-    agentRunActivity: (projectId: string, signal?: AbortSignal) =>
-      request<{ items: AgentRunActivity[]; truncated: boolean }>(`/v1/projects/${encodeURIComponent(projectId)}/agent-activity`, { signal }),
+    agentRunActivity: (projectId: string, signal?: AbortSignal, cursor?: string, limit = 50) => {
+      const query = cursor === undefined ? '' : `?${new URLSearchParams({ cursor, limit: String(limit) })}`;
+      return request<{ items: AgentRunActivity[]; truncated: boolean; nextCursor: string | null }>(`/v1/projects/${encodeURIComponent(projectId)}/agent-activity${query}`, { signal });
+    },
     createPersonalAgent: (projectId: string, input: NewPersonalAgent) =>
       request<{ agent: PersonalAgent }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agents`, { method: 'POST', body: JSON.stringify(input) }),
     updatePersonalAgent: (projectId: string, agentId: string, input: UpdatePersonalAgent) =>
       request<{ agent: PersonalAgent; cancellationRequested: boolean }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: JSON.stringify(input) }),
     personalAgentTasks: (projectId: string, agentId: string, signal?: AbortSignal) =>
       request<{ tasks: Task[] }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/tasks`, { signal }),
+    personalAgentMemory: (projectId: string, agentId: string, signal?: AbortSignal) =>
+      request<{ memories: PersonalAgentMemory[] }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/memory`, { signal }),
+    addPersonalAgentMemory: (projectId: string, agentId: string, input: { content: string; cloudAllowed: boolean }) =>
+      request<{ memory: PersonalAgentMemory }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/memory`, { method: 'POST', body: JSON.stringify(input) }),
+    deletePersonalAgentMemory: (projectId: string, agentId: string, memoryId: string) =>
+      request<{ deleted: boolean }>(`/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(memoryId)}`, { method: 'DELETE' }),
     personalAgentSchedules: (projectId: string, agentId: string, signal?: AbortSignal) =>
       request<{ schedules: PersonalAgentSchedule[]; truncated: boolean }>(
         `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/schedules`, { signal }),

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 import { Store } from '../src/storage.js';
 import { createApi } from '../src/api.js';
 
-const token = 'agent-activity-integration-token-at-least-32';
+const token = randomUUID();
 
 test('specialist activity exposes project-scoped task milestones and safe latest-event summaries', async () => {
   const store = new Store(':memory:');
@@ -84,5 +85,50 @@ test('agent activity route is authenticated, project-scoped, and validates its r
     assert.equal((await app.request('/v1/projects/not-a-project/agent-activity', {
       headers: { authorization: `Bearer ${token}` }
     })).status, 404);
+  } finally { store.close(); }
+});
+
+test('specialist history pages use immutable project-bound anchors even when tasks change', async () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Paged specialists'), other = store.createProject('Other');
+    const parent = store.createTask(project.id, 'Parent');
+    const assignments = Array.from({ length: 7 }, (_, index) => store.createAgentAssignment(project.id, parent.id, {
+      specialist: 'testing', objective: `Assignment ${index}`, acceptance: 'Report results'
+    }, `page-${index}`));
+    const first = store.listProjectAgentRunActivity(project.id, 2)!;
+    assert.equal(first.truncated, true);
+    assert.ok(first.nextCursor);
+    const firstIds = first.items.map(item => item.assignmentId);
+    const changed = assignments.find(item => !firstIds.includes(item.id))!;
+    store.transitionTask(project.id, changed.childTaskId, changed.childTask.revision, 'running');
+    const added = store.createAgentAssignment(project.id, parent.id, {
+      specialist: 'testing', objective: 'New assignment', acceptance: 'Report results'
+    }, 'new-after-first-page');
+    // Give the new fixture a distinct later timestamp even on coarse clocks.
+    store.db.prepare('UPDATE agent_assignments SET created_at=? WHERE project_id=? AND id=?')
+      .run('2099-01-01T00:00:00.000Z', project.id, added.id);
+    const ids = [...firstIds];
+    let cursor: string | null = first.nextCursor;
+    while (cursor) {
+      const page = store.listProjectAgentRunActivity(project.id, 2, cursor)!;
+      ids.push(...page.items.map(item => item.assignmentId));
+      assert.equal(page.truncated, page.nextCursor !== null);
+      cursor = page.nextCursor;
+    }
+    assert.equal(new Set(ids).size, 7);
+    assert.deepEqual(new Set(ids), new Set(assignments.map(item => item.id)));
+    assert.equal(ids.includes(added.id), false);
+    assert.throws(() => store.listProjectAgentRunActivity(other.id, 2, first.nextCursor!), /INVALID_AGENT_ACTIVITY_CURSOR/u);
+    assert.throws(() => store.listProjectAgentRunActivity(project.id, 2, 'not-a-cursor'), /INVALID_AGENT_ACTIVITY_CURSOR/u);
+    const app = createApi(store, token), base = `/v1/projects/${project.id}/agent-activity`;
+    const headers = { authorization: `Bearer ${token}` };
+    const response = await app.request(`${base}?limit=2&cursor=${first.nextCursor}`, { headers });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { items: unknown[] }).items.length, 2);
+    for (const query of ['?cursor=', '?cursor=bad', '?limit=101', '?limit=0', '?limit=2&limit=3', '?unknown=1']) {
+      assert.equal((await app.request(base + query, { headers })).status, 400, query);
+    }
+    assert.equal((await app.request(`/v1/projects/${other.id}/agent-activity?cursor=${first.nextCursor}`, { headers })).status, 400);
   } finally { store.close(); }
 });
