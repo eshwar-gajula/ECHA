@@ -7,6 +7,7 @@ import type { Privacy } from './models.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import { publicationEvidence, type PublicationEvidence } from './research-publication-evidence.js';
 import { researchHtmlTitle } from './research-html-title.js';
+import { hasUnsafeResearchText } from './research-review-context.js';
 
 const MAX_BYTES = 512_000;
 const MAX_TEXT = 200_000;
@@ -171,11 +172,11 @@ export async function ingestRemoteResearchSource(projectId: string, rawUrl: stri
     { maxBytes: MAX_BYTES, maxChunks: 100, maxExtractedCharacters: MAX_TEXT, overlapCharacters: 0 }, signal);
   const excerpts = parsed.chunks.map(chunk => chunk.text).filter(Boolean);
   const text = excerpts.join('');
-  if (!text || text.length > MAX_TEXT || containsLikelySecretContent(text)) return fail('RESEARCH_CONTENT_REJECTED');
+  if (!text || text.length > MAX_TEXT || hasUnsafeResearchText(text) || containsLikelySecretContent(text)) return fail('RESEARCH_CONTENT_REJECTED');
   const date = response.lastModified ? Date.parse(response.lastModified) : NaN;
   const modifiedAt = Number.isFinite(date) && date <= Date.now() ? new Date(date).toISOString() : null;
   const title = type === 'text/html' ? researchHtmlTitle(raw, url.hostname) : url.hostname;
-  if (containsLikelySecretContent(title)) return fail('RESEARCH_CONTENT_REJECTED');
+  if (hasUnsafeResearchText(title) || containsLikelySecretContent(title)) return fail('RESEARCH_CONTENT_REJECTED');
   assertPrivacy(); signal.throwIfAborted();
   const publication = type === 'text/html' ? publicationEvidence(raw, Date.now(), url.toString()) : null;
   return { url: url.toString(), title: title.slice(0, 200), fetchedAt: new Date().toISOString(), publishedAt: publication?.date ?? null,

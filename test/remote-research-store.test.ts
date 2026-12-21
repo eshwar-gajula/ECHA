@@ -15,6 +15,21 @@ function source(text = 'Latency is 24 milliseconds.\nReliability is 99 percent.'
     publishedAt: null, modifiedAt: null };
 }
 
+test('unsafe directional controls cannot be saved or surfaced from historical source rows', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Direction'), remote = new RemoteResearchStore(store);
+    assert.throws(() => remote.save(project.id, { ...source(), title: 'Guide\u202etxt' }, 0), /SOURCE_INVALID/u);
+    assert.throws(() => remote.save(project.id, source('Evidence\u2066changed\u2069'), 0), /SOURCE_INVALID/u);
+    const safe = remote.save(project.id, { ...source('مرحبا بالعالم'), title: 'שלום' }, 0);
+    assert.equal(remote.readFullVerified(project.id, safe.sourceId), 'مرحبا بالعالم');
+    store.db.prepare('UPDATE remote_research_sources SET title=? WHERE id=?').run('Guide\u202etxt', Number(safe.sourceId));
+    assert.deepEqual(remote.list(project.id), []);
+    assert.equal(remote.readFullVerified(project.id, safe.sourceId), undefined);
+    assert.deepEqual(remote.search(project.id, 'مرحبا'), []);
+  } finally { store.close(); }
+});
+
 test('deleting a saved remote source checkpoints its WAL when no reader is active', () => {
   const directory = mkdtempSync(join(tmpdir(), 'echa-research-delete-')), path = join(directory, 'store.db');
   const store = new Store(path);

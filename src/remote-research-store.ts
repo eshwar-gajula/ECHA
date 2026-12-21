@@ -5,6 +5,7 @@ import { containsLikelySecretContent } from './workspace-policy.js';
 import { validSnapshotPublication, type SnapshotPublicationBasis } from './research-publication-migration.js';
 import { compareResearchPassageRanks, researchPassageTerms, type ResearchPassageRank } from './research-passage-ranking.js';
 import { selectResearchPassageWindow } from './research-passage-window.js';
+import { hasUnsafeResearchText } from './research-review-context.js';
 
 export const REMOTE_RESEARCH_ID_MIN = 4_500_000_000_000_000;
 export type RemoteResearchMetadata = {
@@ -35,7 +36,8 @@ function safeSnapshot(source: Pick<SourceRow, 'url' | 'title' | 'text' | 'sha256
       (source.modifiedAt !== null && (!canonicalTimestamp(source.modifiedAt) || source.modifiedAt > source.fetchedAt)) ||
       !validSnapshotPublication(source.publishedAt, source.publicationBasis, source.fetchedAt)) return false;
   try { if (validateResearchUrl(source.url).href !== source.url) return false; } catch { return false; }
-  return !containsLikelySecretContent(source.title) && !containsLikelySecretContent(source.text) &&
+  return !hasUnsafeResearchText(source.title) && !hasUnsafeResearchText(source.text) &&
+    !containsLikelySecretContent(source.title) && !containsLikelySecretContent(source.text) &&
     Buffer.byteLength(source.text, 'utf8') === source.bytes &&
     createHash('sha256').update(source.text, 'utf8').digest('hex') === source.sha256;
 }

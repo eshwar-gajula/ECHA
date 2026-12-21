@@ -181,3 +181,18 @@ test('distinguishes access barriers from missing pages without saving response c
     })), /^Error: RESEARCH_HTTP_UNAVAILABLE$/u);
   }
 });
+
+test('rejects invisible directional controls in extracted research while preserving ordinary RTL text', async () => {
+  for (const body of [
+    '<html><title>Guide&#x202e;txt</title><main>Safe text</main></html>',
+    '<html><title>Guide</title><main>Evidence &#x2066;changed&#x2069;</main></html>'
+  ]) {
+    await assert.rejects(ingestRemoteResearchSource('project', url, true, dependencies({ request: async () => response(body) })),
+      /^Error: RESEARCH_CONTENT_REJECTED$/u);
+  }
+  const result = await ingestRemoteResearchSource('project', url, true, dependencies({
+    request: async () => response('<html><title>שלום</title><main>مرحبا بالعالم</main></html>')
+  }));
+  assert.equal(result.title, 'שלום');
+  assert.match(result.text, /مرحبا بالعالم/u);
+});
