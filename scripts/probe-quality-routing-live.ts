@@ -60,7 +60,10 @@ try {
     const automatic = await registry.chatWithTools('local-only', messages, tools);
     const explicit = await registry.chatWithTools('local-only', messages, tools, lower.model, 'ollama');
     if (invoked.length !== 2 || invoked[0] !== higher.model || invoked[1] !== lower.model) throw new Error('ROUTING_SELECTION_MISMATCH');
-    const hasCall = (response: any) => Array.isArray(response?.choices?.[0]?.message?.tool_calls) && response.choices[0].message.tool_calls.length > 0;
+    const hasCall = (response: unknown): boolean => isJsonObject(response) && Array.isArray(response.choices) &&
+      isJsonObject(response.choices[0]) && isJsonObject(response.choices[0].message) &&
+      Array.isArray(response.choices[0].message.tool_calls) && response.choices[0].message.tool_calls.length > 0;
+    if (!hasCall(automatic) || !hasCall(explicit)) throw new Error('TOOL_CALL_NOT_RETURNED');
     process.stdout.write(JSON.stringify({ evidence: 'live-local-inference', automaticModel: invoked[0], explicitModel: invoked[1],
       automaticToolCallReturned: hasCall(automatic), explicitToolCallReturned: hasCall(explicit),
       scores: identities.map(({ model, correct }) => ({ model, correct })), identityMatched: true }, null, 2) + '\n');
