@@ -18,6 +18,7 @@ import { RemoteWorkers } from './remote-workers.js';
 import { startRemoteLeaseMonitor } from './remote-lease-monitor.js';
 import { LocalDiagnostics } from './local-diagnostics.js';
 import { watchDesktopControl } from './desktop-control.js';
+import { loadLocalAgentQualityReports } from './local-agent-quality-config.js';
 
 let codexSnapshotCleanupReady = false;
 try {
@@ -56,6 +57,13 @@ const registry = new ModelRegistry(providersFromEnvironment(process.env), fetch,
   specialistModelRoutes: specialistModelRoutesFromEnvironment(process.env.ECHA_SPECIALIST_MODEL_ROUTES), diagnostics, catalogHistory,
   admission: new InferenceAdmission({ localConcurrency: localInferenceConcurrencyFromEnvironment(process.env.ECHA_LOCAL_INFERENCE_CONCURRENCY), waitTimeoutMs: 120_000 })
 });
+if (process.env.ECHA_LOCAL_AGENT_QUALITY_REPORT_PATHS) {
+  try {
+    registry.setLocalAgentQualityReports(await loadLocalAgentQualityReports(process.env.ECHA_LOCAL_AGENT_QUALITY_REPORT_PATHS));
+  } catch {
+    console.warn('Local agent quality reports were rejected; quality-based routing remains disabled');
+  }
+}
 const nativeWorkspaceAddon = loadNativeWorkspaceAddon();
 const browserExecutablePath = discoverBrowserExecutable();
 if (!browserExecutablePath) console.warn('Isolated local browser tasks are unavailable; install Chrome or Edge or configure ECHA_BROWSER_PATH');

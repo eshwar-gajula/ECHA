@@ -15,6 +15,8 @@ test('local evaluation checks only the selected Ollama model and reaches inferen
     if (request.url === '/api/show' && request.method === 'POST') {
       checked.push(String(body.model));
       response.end(JSON.stringify({ capabilities: ['completion', 'tools'] }));
+    } else if (request.url === '/api/tags' && request.method === 'GET') {
+      response.end(JSON.stringify({ models: [{ name: 'fixture', digest: 'a'.repeat(64) }] }));
     } else if (request.url === '/v1/models' && request.method === 'GET') {
       response.end(JSON.stringify({ data: [{ id: 'fixture' }, { id: 'unrelated' }] }));
     } else if (request.url === '/v1/chat/completions' && request.method === 'POST') {
@@ -35,6 +37,9 @@ test('local evaluation checks only the selected Ollama model and reaches inferen
     const report = await runLocalEvaluation({ model: 'fixture', endpoint: `http://127.0.0.1:${address.port}`,
       cases: ['instruction-exact'], timeoutMs: 15000 });
     assert.equal(report.results[0]?.correct, true, JSON.stringify(report.results[0]));
+    assert.equal(report.localIdentity.modelId, 'fixture');
+    assert.equal(report.localIdentity.modelDigest, 'a'.repeat(64));
+    assert.equal(report.localIdentity.endpointOrigin, `http://127.0.0.1:${address.port}`);
     assert.ok(calls > 0);
     assert.equal(report.results[0]?.modelCalls, calls);
     assert.equal(report.results[0]?.inputTokens, 7 * calls);
@@ -44,4 +49,28 @@ test('local evaluation checks only the selected Ollama model and reaches inferen
     server.close();
     await once(server, 'close');
   }
+});
+
+test('local evaluation refuses to attest a tag reassigned during inference', async () => {
+  let tags = 0;
+  const server = createServer(async (request, response) => {
+    for await (const _chunk of request) { /* Consume request body. */ }
+    response.setHeader('content-type', 'application/json');
+    if (request.url === '/api/tags') {
+      response.end(JSON.stringify({ models: [{ name: 'fixture', digest: (++tags === 1 ? 'a' : 'b').repeat(64) }] }));
+    } else if (request.url === '/api/show') response.end(JSON.stringify({ capabilities: ['completion', 'tools'] }));
+    else if (request.url === '/v1/models') response.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
+    else if (request.url === '/v1/chat/completions') response.end(JSON.stringify({ choices: [{ message: { tool_calls: [{
+      type: 'function', function: { name: 'task_recordCompletion', arguments: JSON.stringify({ evidence: 'ORBIT' }) }
+    }] } }] }));
+    else { response.statusCode = 404; response.end('{}'); }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    await assert.rejects(runLocalEvaluation({ model: 'fixture', endpoint: `http://127.0.0.1:${address.port}`,
+      cases: ['instruction-exact'], timeoutMs: 15000 }), /EVALUATION_MODEL_IDENTITY_CHANGED/u);
+  } finally { server.close(); await once(server, 'close'); }
 });

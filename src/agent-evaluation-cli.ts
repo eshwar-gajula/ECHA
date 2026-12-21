@@ -64,6 +64,16 @@ export async function runLocalEvaluation(options: EvaluationCliOptions) {
   const metadata = await boundedJson(metadataResponse);
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) ||
       'remote_model' in metadata || 'remote_host' in metadata) throw new Error('EVALUATION_REMOTE_MODEL_DENIED');
+  const installedDigest = async (): Promise<string> => {
+    const response = await fetch(new URL('/api/tags', endpoint), { redirect: 'error', signal: AbortSignal.timeout(Math.min(options.timeoutMs, 5000)) });
+    if (!response.ok) throw new Error('EVALUATION_MODEL_IDENTITY_UNAVAILABLE');
+    const catalog = await boundedJson(response);
+    if (!catalog || typeof catalog !== 'object' || !('models' in catalog) || !Array.isArray(catalog.models)) throw new Error('EVALUATION_MODEL_IDENTITY_UNAVAILABLE');
+    const matches = catalog.models.filter((entry: unknown) => entry && typeof entry === 'object' && 'name' in entry && entry.name === options.model);
+    if (matches.length !== 1 || typeof matches[0].digest !== 'string' || !/^[a-f0-9]{64}$/iu.test(matches[0].digest)) throw new Error('EVALUATION_MODEL_IDENTITY_UNAVAILABLE');
+    return matches[0].digest.toLowerCase();
+  };
+  const modelDigest = await installedDigest();
   const localFetch: typeof fetch = async (input, init) => {
     const request = input instanceof Request ? new Request(input, init) : new Request(input, init);
     const url = new URL(request.url);
@@ -109,5 +119,7 @@ export async function runLocalEvaluation(options: EvaluationCliOptions) {
     usage: () => ({ modelCalls, inputTokens, outputTokens }) });
   const dataset = { ...AGENT_EVALUATION_DATASET, cases: AGENT_EVALUATION_DATASET.cases
     .filter(item => options.cases.includes(item.id)).map(item => ({ ...item, timeoutMs: options.timeoutMs })) };
-  return runAgentEvaluation(dataset, adapter);
+  const report = await runAgentEvaluation(dataset, adapter);
+  if (await installedDigest() !== modelDigest) throw new Error('EVALUATION_MODEL_IDENTITY_CHANGED');
+  return { ...report, localIdentity: { modelId: options.model, modelDigest, endpointOrigin: endpoint.origin, evaluatedAt: new Date().toISOString() } };
 }

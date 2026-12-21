@@ -11,6 +11,7 @@ import type { CapabilitySource, CatalogHealth, ModelCatalogHistory } from './mod
 import { InferenceAdmission, type InferenceLease, type InferencePriority } from './inference-admission.js';
 import { LocalInferenceCoordinator } from './local-inference-coordinator.js';
 import { ObservedModelRouting } from './observed-model-routing.js';
+import { QualityModelRouting } from './quality-model-routing.js';
 import { isAbsolute } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
@@ -499,6 +500,14 @@ export class ModelRegistry {
   private readonly catalogRateLimitUntil = new Map<string, number>();
   private readonly ollamaCapabilityCache = new Map<string, { checkedAt: number; capabilities?: ModelCapability[]; remote: boolean }>();
   private readonly observedRouting = new ObservedModelRouting();
+  private readonly qualityRouting = new QualityModelRouting();
+  private hasQualityReports = false;
+
+  /** Supply reports only from an operator-controlled source. No file paths are read. */
+  setLocalAgentQualityReports(reports: readonly unknown[]): void {
+    this.qualityRouting.replace(reports);
+    this.hasQualityReports = reports.length > 0;
+  }
   private readonly capabilityProbeScope = new AsyncLocalStorage<{ providerId: string; modelId: string }>();
   private requireOllamaIdentity = false;
   private readonly capabilityEvidence = new Map<string, { checkedAt: number; report: ModelCapabilityReport; binding?: string }>();
@@ -681,7 +690,7 @@ export class ModelRegistry {
     // Tags can be reassigned. Bind diagnostic evidence to the installed manifest
     // digest and invalidate cached show metadata when that digest changes.
     const digests = new Map<string, string>();
-    if (this.requireOllamaIdentity || (this.capabilityHistory && (this.hasCapabilityHistory?.() ?? true))) try {
+    if (this.requireOllamaIdentity || this.hasQualityReports || (this.capabilityHistory && (this.hasCapabilityHistory?.() ?? true))) try {
       const response = await abortable(this.fetcher(`${origin}/api/tags`, { signal: operation, redirect: 'error' }), operation);
       if (response.ok) {
         const body = await boundedJson(response, operation, MAX_MODEL_CATALOG_BYTES);
@@ -848,7 +857,7 @@ export class ModelRegistry {
       const cached = this.cache.get(config.id);
       // A mutable Ollama tag may be reassigned during the catalog cache window.
       // Refresh identity before reusing diagnostic evidence for automatic routing.
-      const needsIdentity = isOllamaProvider(config) && (this.requireOllamaIdentity ||
+      const needsIdentity = isOllamaProvider(config) && (this.requireOllamaIdentity || this.hasQualityReports ||
         !!this.capabilityHistory && (this.hasCapabilityHistory?.() ?? true));
       if (!force && !needsIdentity && cached && Date.now() - cached.checkedAt < 30_000) return cached.probe;
       const probe = await this.probe(config, signal);
@@ -1013,7 +1022,20 @@ export class ModelRegistry {
           const key = JSON.stringify([preferenceScore(item), capabilityMatchScore(item.model, capability)]);
           const group = groups.get(key) ?? []; group.push(item); groups.set(key, group);
         }
-        const ranked = new Map([...groups].map(([key, group]) => [key, this.observedRouting.rank(group, workload, identity)]));
+        const ranked = new Map([...groups].map(([key, group]) => {
+          const observed = this.observedRouting.rank(group, workload, identity);
+          // Agent evaluations measure tool-using tasks only. Never apply their
+          // scores to chat, vision, embedding, or a different provider protocol.
+          const ranked = operation === 'tools' && capability === 'tools' && this.hasQualityReports
+            ? this.qualityRouting.rank(observed, route => {
+              let origin: string | undefined;
+              if (isOllamaProvider(route.config)) {
+                try { origin = new URL(route.config.baseUrl).origin; } catch { /* No matching evidence. */ }
+              }
+              return { model: route.model, origin };
+            }) : observed;
+          return [key, ranked] as const;
+        }));
         return items.map(item => ranked.get(JSON.stringify([preferenceScore(item), capabilityMatchScore(item.model, capability)]))!.shift()!);
       };
       const ordered = rankPeers([initial, ...alternatives]);

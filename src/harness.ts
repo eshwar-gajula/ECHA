@@ -1017,13 +1017,27 @@ export class Harness {
             description: 'Ask one concise clarification question that is necessary to continue this exact task safely or correctly. ECHA will pause the task and show the question in the project Inbox. Do not ask for credentials or secrets.',
             parameters: modelFacingToolSchema(JSON.parse(JSON.stringify(taskAskUserSchema)) as Record<string, unknown>)
           } }] : []),
-          { type: 'function', function: { name: 'task_recordCompletion', description: 'Record task completion evidence after work is completed. For specialist assignments, include bounded explicit claims; values and support text are reports, not independently verified facts.', parameters: modelFacingToolSchema(JSON.parse(JSON.stringify(taskCompletionReportSchema)) as Record<string, unknown>) } }
+          { type: 'function', function: { name: 'task_recordCompletion', description: 'Finish the task by recording its answer as the evidence string. For exact-output requests, evidence must contain only the requested output. Call after inspecting any required tool results.', parameters: options.supervisorRunId
+            ? modelFacingToolSchema(JSON.parse(JSON.stringify(taskCompletionReportSchema)) as Record<string, unknown>)
+            : this.store.isAgentAssignmentChildTask(projectId, current.id)
+              ? modelFacingToolSchema(JSON.parse(JSON.stringify(taskCompletionReportSchema)) as Record<string, unknown>)
+              : { type: 'object', additionalProperties: false, required: ['evidence'], properties: { evidence: { type: 'string', minLength: 1, maxLength: 4000 } } } } }
         ];
         const availableTools = proposedTools.filter(tool => specialistAllowsTool(specialist, tool.function.name) &&
           (!options.reviewedVoiceRun || ['task_askUser', 'task_recordCompletion'].includes(tool.function.name)) &&
           (!options.securityReviewAuthorized || ['workspace_securityReview', 'workspace_listFiles', 'task_recordCompletion'].includes(tool.function.name)) &&
           (!options.supervisorRunId || tool.function.name === 'task_recordCompletion'));
         const advertisedToolNames = new Set(availableTools.map(tool => tool.function.name));
+        // Distinguish a successful observation from a failed tool result when
+        // prompting a prose-only reply. Further authorized work remains available.
+        const lastTool = [...context].reverse().find(message => message.role === 'tool');
+        let observedSuccess = false;
+        if (lastTool) {
+          try {
+            const value: unknown = JSON.parse(lastTool.content);
+            observedSuccess = isJsonObject(value) && Object.hasOwn(value, 'result') && !Object.hasOwn(value, 'error');
+          } catch { /* Unknown tool data cannot justify a recording-only retry. */ }
+        }
         assertPersonalAgentPolicy();
         const response = await this.registry.chatWithTools(executionPrivacy, projectExecutionContext(context), availableTools,
           options.model, options.providerId, stepSignal(), beforeProviderAttempt, specialist, projectRoute);
@@ -1053,7 +1067,9 @@ export class Harness {
           const content = typeof message.content === 'string' ? message.content : '';
           if (!execution.reminderSent && execution.providerAttempts < maxProviderAttempts) {
             execution.markReminderSent();
-            context.push({ role: 'user', content: activePlanClaim
+            context.push({ role: 'user', content: observedSuccess && !activePlanClaim
+              ? 'The task result has not been recorded. To submit your answer, call task_recordCompletion with an evidence string. Copy the requested answer from the observed result. Use only the requested output in evidence. If the objective is not satisfied, do not claim completion.'
+              : activePlanClaim
               ? 'The current plan step is still open. If its acceptance is satisfied, call task_recordCompletion with evidence now. If you cannot satisfy it, explain the blocker without claiming completion.'
               : 'The task result has not been recorded. If the objective is complete, call task_recordCompletion now with concise evidence for independent review. Do not only describe what you intend to do or ask the user to confirm. If you cannot complete the objective, state the blocker without claiming success.' });
             continue;
@@ -1308,6 +1324,7 @@ export class Harness {
               stepSignal().throwIfAborted();
               context.push({ role: 'tool', content: JSON.stringify({ tool: mapped.id, error: 'WORKSPACE_ENTRY_UNAVAILABLE',
                 instruction: 'The requested entry was not found or has a different type. List the authorized workspace with path omitted to discover valid relative paths, then retry with an existing entry.' }) });
+              context.push({ role: 'user', content: 'The requested workspace entry is unavailable. If the objective permits discovery, call workspace_listFiles with {} to list the authorized root, then use an exact relative path from the result. Otherwise report the blocker.' });
               notify({ type: 'task.progress', task: current, detail: 'A workspace entry was unavailable; the agent can correct the relative path.' });
               break;
             }
@@ -1330,7 +1347,10 @@ export class Harness {
             }
             // Workspace input validation also rejects private paths. Keep those
             // denials terminal, even though missing entries can be corrected above.
-            const retryableRead = mapped.id === 'browser.readPage' || mapped.id === 'browser.readAccessibilityTree' ||
+            const retryableWorkspaceInput = (mapped.id === 'workspace.listFiles' || mapped.id === 'workspace.readText') &&
+              isJsonObject(args) && !Object.keys(args).some(key => !['path', ...(mapped.id === 'workspace.listFiles' ? ['limit'] : [])].includes(key)) &&
+              (typeof args.path !== 'string' || !isPrivateWorkspacePath(args.path));
+            const retryableRead = retryableWorkspaceInput || mapped.id === 'browser.readPage' || mapped.id === 'browser.readAccessibilityTree' ||
               mapped.id === 'browser.listSameOriginFrames' || mapped.id === 'browser.readSameOriginFrame' ||
               mapped.id === 'browser.observeOpenShadowPath' || mapped.id === 'browser.readOpenShadowObservation' ||
               mapped.id === 'browser.analyzeScreenshotLocally' || mapped.id === 'skill.loadResources';
@@ -1338,7 +1358,10 @@ export class Harness {
             context.push({ role: 'tool', content: JSON.stringify({ tool: mapped.id, error: 'INVALID_TOOL_INPUT',
               instruction: mapped.id === 'task.recordCompletion'
                 ? 'Call again with an evidence string between 1 and 4000 characters. Optional claims must be an array of objects with key, value, and support strings.'
-                : 'Call again with arguments that match the provided tool schema.' }) });
+                : retryableWorkspaceInput
+                  ? 'Use a workspace-relative file path for workspace_readText. For workspace_listFiles, omit path to list the authorized root. Do not use absolute paths.'
+                  : 'Call again with arguments that match the provided tool schema.' }) });
+            if (retryableWorkspaceInput) context.push({ role: 'user', content: 'The workspace tool input was invalid and nothing was executed. Use workspace-relative paths only. To list the authorized root call workspace_listFiles with {}. Retry only with a valid permitted path.' });
             notify({ type: 'task.progress', task: current, detail: 'A tool input did not match its schema; the model can correct it within the remaining task budget.' });
             break;
           }

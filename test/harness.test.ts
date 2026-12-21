@@ -349,6 +349,33 @@ test('bounded harness records model-reported completion for independent verifica
   } finally { store.close(); }
 });
 
+test('harness corrects invalid workspace read input without executing it, and keeps private paths denied', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-workspace-input-')), store = new Store(':memory:');
+  writeFileSync(join(root, 'report.txt'), 'Summary');
+  try {
+    for (const privatePath of [false, true]) {
+      const project = store.createProject('Workspace input validation');
+      const task = store.createTask(project.id, 'Read report.txt and report the text.');
+      let requests = 0;
+      const registry = new ModelRegistry([{ id: 'local', kind: 'local', baseUrl: 'http://127.0.0.1:11411/v1' }],
+        (async (input: string | URL | Request, init?: RequestInit) => {
+          if (String(input).endsWith('/models')) return Response.json({ data: [{ id: 'local-model', capabilities: ['chat', 'tools'] }] });
+          const request = input instanceof Request ? input : new Request(input, init);
+          const payload = await request.json() as { messages: Array<{ role: string; content: string }> };
+          const turn = requests++;
+          if (turn === 1) assert.ok(payload.messages.some(message => message.role === 'tool' && message.content.includes('INVALID_TOOL_INPUT')));
+          const name = turn < 2 ? 'workspace_readText' : 'task_recordCompletion';
+          const args = turn === 0 ? { path: privatePath ? '.env' : '/invalid-root' } : turn === 1 ? { path: 'report.txt' } : { evidence: 'Summary' };
+          return Response.json({ choices: [{ message: { tool_calls: [{ type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] });
+        }) as typeof fetch);
+      const result = await new Harness(store, registry, root).runNext(project.id, { privacy: 'local-only', taskId: task.id, workspaceRoot: root }, () => {});
+      assert.equal(result?.state, privatePath ? 'failed' : 'verifying');
+      assert.equal(requests, privatePath ? 1 : 3);
+      assert.equal(store.events(project.id).filter(event => event.type === 'tool.finished').length, privatePath ? 0 : 2);
+    }
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test('harness gives read-only tools and completion reports a bounded correction turn after invalid input', async () => {
   const store = new Store(':memory:');
   try {
