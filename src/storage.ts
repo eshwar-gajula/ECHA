@@ -1959,9 +1959,12 @@ export class Store {
       this.transaction(() => { this.db.exec(PROJECT_IMAGE_ASSET_MIGRATION + ' PRAGMA user_version=88;'); });
     }
     if (Number(this.db.prepare('PRAGMA user_version').get()?.user_version) === 88) {
-      this.transaction(() => { this.db.exec(`ALTER TABLE patch_proposals ADD COLUMN operation TEXT NOT NULL DEFAULT 'replace' CHECK(operation IN ('replace','create'));
-        ALTER TABLE patch_proposals ADD COLUMN created_identity TEXT;
-        PRAGMA user_version=89;`); });
+      this.transaction(() => {
+        const columns = new Set(this.db.prepare('PRAGMA table_info(patch_proposals)').all().map(row => String(row.name)));
+        if (!columns.has('operation')) this.db.exec("ALTER TABLE patch_proposals ADD COLUMN operation TEXT NOT NULL DEFAULT 'replace' CHECK(operation IN ('replace','create'))");
+        if (!columns.has('created_identity')) this.db.exec('ALTER TABLE patch_proposals ADD COLUMN created_identity TEXT');
+        this.db.exec('PRAGMA user_version=89');
+      });
     }
   }
 
