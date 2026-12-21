@@ -774,7 +774,13 @@ function xlsxCellText(cell: XmlNode, sharedStrings: string[]): string | undefine
     return inline ? xmlText(inline) : '';
   }
   const valueNode = directElements(cell, 'v')[0];
-  if (!valueNode) return undefined;
+  if (!valueNode) {
+    // Exported formulas may have no cached result until a spreadsheet opens
+    // the workbook. Extract the expression as text without evaluating it.
+    const formula = directElements(cell, 'f')[0];
+    const expression = formula ? xmlText(formula).trim() : '';
+    return expression ? '=' + expression : undefined;
+  }
   const value = xmlText(valueNode);
   if (type === 's') {
     const index = Number(value);

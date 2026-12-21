@@ -14,7 +14,7 @@ test('quality configuration accepts only bounded explicit absolute report files'
     await writeFile(large, ' '.repeat(2_000_001));
     assert.deepEqual(await loadLocalAgentQualityReports(undefined), []);
     assert.deepEqual(await loadLocalAgentQualityReports(JSON.stringify([report])), [{ evidence: 'operator-report' }]);
-    for (const config of ['{', '{}', '["relative.json"]', JSON.stringify([report, report]),
+    for (const config of ['{', '{}', '["relative.json"]', JSON.stringify(['\\\\server\\share\\report.json']), JSON.stringify([report, report]),
       JSON.stringify([invalid]), JSON.stringify([large]), JSON.stringify([join(dir, 'missing')]),
       JSON.stringify(Array.from({ length: 9 }, (_, i) => join(dir, String(i))))]) {
       await assert.rejects(loadLocalAgentQualityReports(config), /INVALID_QUALITY_REPORT_CONFIG/u);

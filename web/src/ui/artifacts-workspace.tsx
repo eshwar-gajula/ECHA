@@ -792,6 +792,11 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
                             onClick={() => { const next = redoStack.at(-1); if (next === undefined) return; setRedoStack(stack => stack.slice(0, -1)); setUndoStack(stack => [...stack, draft].slice(-40)); writeDraft(next); setError(''); }}><Redo2 aria-hidden="true" /></Button>
                         </div>
                       </div>
+                      <details className="artifacts-spreadsheet-help">
+                        <summary>Spreadsheet formulas</summary>
+                        <p>In a Markdown table, wrap numbers and formulas in backticks to export calculated Excel cells. For example, <code>`12`</code> and <code>`=SUM(B2:B3)`</code>. References must point to earlier cells in the same sheet.</p>
+                        <p>Supported functions are SUM, AVERAGE, MIN, MAX and COUNT. Other cell text is exported as text. Excel recalculates formulas when the file opens.</p>
+                      </details>
                       <label className="sr-only" htmlFor="artifact-document-content">Markdown document content</label>
                       <textarea id="artifact-document-content" className="artifacts-textarea" value={draft} spellCheck={false} disabled={busy !== null}
                         onChange={event => changeDraft(event.currentTarget.value)} aria-describedby="artifact-size-hint" />

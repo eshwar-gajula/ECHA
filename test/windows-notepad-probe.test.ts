@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ownedNotepadTransport, runNotepadFixtureActions } from '../src/windows-notepad-probe.js';
+import { handedOffNotepadTransport, ownedNotepadTransport, runNotepadFixtureActions } from '../src/windows-notepad-probe.js';
 import { WindowsUiaService, type WindowsUiaTransport } from '../src/windows-uia.js';
 
 const filename = 'echa-uia-' + 'a'.repeat(32) + '.txt';
@@ -12,6 +12,28 @@ const window = { identity, process_name: 'notepad.exe', title: filename + ' - No
 const bounds = { left: 0, top: 0, right: 100, bottom: 30 };
 const node = (controlType: number, name: string, automationId = '') => ({
   depth: 1, processId: identity.process_id, controlType, name, automationId, password: false, focused: false, bounds
+});
+
+test('handoff pins only a unique newly created independently verified fixture window', async () => {
+  let windows = [window], truncated = false, verified = true, pins = 0, actions = 0;
+  const base: WindowsUiaTransport = {
+    async enumerate() { return { windows, truncated }; },
+    async inspect() { return {}; }, async act() { actions++; return {}; }
+  };
+  const transport = handedOffNotepadTransport(base, filename, '123456789', async () => verified, () => { pins++; });
+  await assert.rejects(async () => transport.act(identity, { kind: 'invoke', controlType: 50000,
+    automationId: '', expectedName: 'Save', expectedBounds: bounds }), /FIXTURE_IDENTITY_CHANGED/u);
+  truncated = true; await assert.rejects(transport.enumerate(), /NOT_UNIQUE/u); truncated = false;
+  windows = [window, { ...window, identity: { ...identity, hwnd: '322' } }];
+  await assert.rejects(transport.enumerate(), /NOT_UNIQUE/u);
+  windows = [{ ...window, identity: { ...identity, creation_time: '123456788' } }];
+  await assert.rejects(transport.enumerate(), /IDENTITY_CHANGED/u);
+  windows = [window]; verified = false;
+  await assert.rejects(transport.enumerate(), /NOT_UNIQUE/u);
+  verified = true; await transport.enumerate(); assert.equal(pins, 1);
+  windows = [{ ...window, identity: { ...identity, hwnd: '322' } }];
+  await assert.rejects(transport.enumerate(), /IDENTITY_CHANGED/u);
+  assert.equal(actions, 0);
 });
 
 test('fixture transport refuses other processes, titles, identity changes and unpinned actions', async () => {

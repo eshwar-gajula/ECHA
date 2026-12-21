@@ -53,6 +53,10 @@
 .artifacts-edit-grid.with-preview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .artifacts-editor, .artifacts-preview { min-width: 0; overflow: hidden; border: 1px solid #e4ebe2; border-radius: 12px; background: #fcfdfb; }
 .artifacts-editor { display: flex; flex-direction: column; }
+.artifacts-spreadsheet-help { padding: 0 14px 10px; color: #48614c; font-size: 12px; line-height: 1.6; }
+.artifacts-spreadsheet-help summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.artifacts-spreadsheet-help summary:focus-visible { outline: 2px solid #527d5d; outline-offset: 3px; }
+.artifacts-spreadsheet-help p { margin: 6px 0 0; }
 .artifacts-section-heading { min-height: 55px; padding: 11px 13px; border-bottom: 1px solid #edf1eb; }
 .artifacts-section-heading h3, .artifacts-diff-heading h3 { margin: 3px 0 0; color: #344d39; font-size: 12px; }
 .artifacts-section-heading > svg { color: #78887a; }

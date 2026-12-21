@@ -2,7 +2,8 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { WindowsUiaService, type WindowsUiaTransport, type WindowsUiaTree, type WindowsUiaAction } from './windows-uia.js';
 
-type Identity = { hwnd: string; process_id: number; creation_time: string; session_id: number };
+export type NotepadWindowIdentity = { hwnd: string; process_id: number; creation_time: string; session_id: number };
+type Identity = NotepadWindowIdentity;
 type Window = { identity: Identity; process_name: string; title: string; foreground: boolean };
 
 /** Narrow the transport before granting any capability. A reused or brokered
@@ -25,6 +26,38 @@ export function ownedNotepadTransport(base: WindowsUiaTransport, pid: number, fi
       if (matches.length !== 1) throw new Error('FIXTURE_WINDOW_NOT_UNIQUE');
       if (pinned && !same(pinned, matches[0]!.identity)) throw new Error('FIXTURE_IDENTITY_CHANGED');
       pinned = { ...matches[0]!.identity };
+      return { windows: matches, truncated: false };
+    },
+    inspect(target, signal) { requirePinned(target); return base.inspect(target, signal); },
+    act(target, action, signal) { requirePinned(target); return base.act(target, action, signal); }
+  };
+}
+
+/** Packaged Notepad can hand off a launch to a new process. Only a unique
+ * fixture-titled window belonging to a newly created, independently verified
+ * registered Notepad process may be pinned. Never fall back to title alone. */
+export function handedOffNotepadTransport(base: WindowsUiaTransport, filename: string, earliestCreation: string,
+  verifyProcess: (identity: NotepadWindowIdentity) => Promise<boolean>, onPinned: (identity: NotepadWindowIdentity) => void): WindowsUiaTransport {
+  if (!/^echa-uia-[a-f0-9]{32}\.txt$/u.test(filename) || !/^\d{1,20}$/u.test(earliestCreation)) throw new Error('INVALID_FIXTURE_IDENTITY');
+  let pinned: Identity | undefined;
+  const same = (a: Identity, b: Identity) => a.hwnd === b.hwnd && a.process_id === b.process_id &&
+    a.creation_time === b.creation_time && a.session_id === b.session_id;
+  const requirePinned = (target: Identity) => { if (!pinned || !same(pinned, target)) throw new Error('FIXTURE_IDENTITY_CHANGED'); };
+  return {
+    available: () => base.available?.() ?? true,
+    async enumerate(signal) {
+      const result = await base.enumerate(signal) as { windows?: Window[]; truncated?: boolean };
+      if (result.truncated || !Array.isArray(result.windows)) throw new Error('FIXTURE_WINDOW_NOT_UNIQUE');
+      const matches = result.windows.filter(window => window.process_name.toLowerCase() === 'notepad.exe' &&
+        (window.title === filename || window.title === `${filename} - Notepad`));
+      if (matches.length !== 1) throw new Error('FIXTURE_WINDOW_NOT_UNIQUE');
+      const identity = matches[0]!.identity;
+      if (!/^\d{1,20}$/u.test(identity.creation_time) || BigInt(identity.creation_time) < BigInt(earliestCreation) ||
+          pinned && !same(pinned, identity)) throw new Error('FIXTURE_IDENTITY_CHANGED');
+      // A packaged process can disappear during handoff. Retry discovery only
+      // while no identity has been pinned; no action is permitted in this state.
+      if (!await verifyProcess(identity)) throw new Error(pinned ? 'FIXTURE_IDENTITY_CHANGED' : 'FIXTURE_WINDOW_NOT_UNIQUE');
+      pinned = { ...identity }; onPinned({ ...pinned });
       return { windows: matches, truncated: false };
     },
     inspect(target, signal) { requirePinned(target); return base.inspect(target, signal); },

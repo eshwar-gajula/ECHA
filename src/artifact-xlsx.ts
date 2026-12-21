@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { marked, type Token, type Tokens } from 'marked';
 import { artifactXlsxChartContentTypes, artifactXlsxChartParts } from './artifact-xlsx-chart.js';
+import { safeWorksheetFormula } from './artifact-xlsx-formula.js';
 
 export type ArtifactXlsxErrorCode =
   | 'ARTIFACT_XLSX_SOURCE_TOO_LARGE'
@@ -20,7 +21,7 @@ export class ArtifactXlsxError extends Error {
 export type RenderMarkdownXlsxOptions = { signal?: AbortSignal; revision?: number };
 type SummaryRow = { type: string; content: string };
 type Progress = { value: number };
-type Sheet = { name: string; rows: string[][]; widths: number[]; headings?: Set<number> };
+type Sheet = { name: string; rows: string[][]; widths: number[]; headings?: Set<number>; formulas?: Map<string, string>; numbers?: Set<string> };
 
 const MAX_SOURCE_BYTES = 256_000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -213,6 +214,19 @@ function inlineStringCell(value: string, row: number, column: number, style: num
     xmlEscape(value) + '</t></is></c>';
 }
 
+function worksheetCell(value: string, row: number, column: number, style: number, formulas?: Map<string, string>, numbers?: Set<string>): string {
+  const reference = columnName(column) + row;
+  const formula = formulas?.get(reference);
+  const styleAttribute = style ? ' s="' + style + '"' : '';
+  // Omit the cached value until a spreadsheet application calculates it.
+  if (formula !== undefined) return '<c r="' + reference + '"' + styleAttribute + '><f>' + xmlEscape(formula) + '</f></c>';
+  // Only explicitly marked code-span numbers become numeric cells.
+  if (numbers?.has(reference)) {
+    return '<c r="' + reference + '"' + styleAttribute + '><v>' + value + '</v></c>';
+  }
+  return inlineStringCell(value, row, column, style);
+}
+
 async function worksheetXml(sheet: Sheet, progress: Progress, signal?: AbortSignal): Promise<string> {
   const width = sheet.widths.length;
   const rowCount = sheet.rows.length;
@@ -225,7 +239,7 @@ async function worksheetXml(sheet: Sheet, progress: Progress, signal?: AbortSign
     const rowNumber = rowIndex + 1;
     const values = sheet.rows[rowIndex]!;
     const cells = values.map((value, index) =>
-      inlineStringCell(value, rowNumber, index, rowNumber === 1 ? 1 : sheet.headings?.has(rowNumber) ? 2 : 0)).join('');
+      worksheetCell(value, rowNumber, index, rowNumber === 1 ? 1 : sheet.headings?.has(rowNumber) ? 2 : 0, sheet.formulas, sheet.numbers)).join('');
     const height = rowNumber === 1 ? ' ht="28" customHeight="1"' : '';
     rows.push('<row r="' + rowNumber + '"' + height + '>' + cells + '</row>');
     await yieldWhenNeeded(progress, signal);
@@ -354,17 +368,37 @@ async function renderWorkbook(markdown: string, revision: number | undefined, si
     const header = Array.from({ length: width }, (_, column) =>
       assertCellText(table.header[column] ? inlineText(table.header[column]!.tokens) || 'Column ' + (column + 1) : 'Column ' + (column + 1)));
     const rows = [header];
+    const formulas = new Map<string, string>();
+    const numbers = new Set<string>();
     const longest = header.map(value => value.length);
     for (const sourceRow of table.rows) {
       checkCancelled(signal);
       const values = Array.from({ length: width }, (_, column) =>
         assertCellText(sourceRow[column] ? inlineText(sourceRow[column]!.tokens) : ''));
+      for (let column = 0; column < width; column++) {
+        const tokens = sourceRow[column]?.tokens;
+        const cellToken = tokens?.length === 1 ? tokens[0] : undefined;
+        // A whole-cell code span beginning with = explicitly requests a formula.
+        // Ordinary Markdown text, including = prefixes, remains inert.
+        if (cellToken?.type !== 'codespan') continue;
+        const rowNumber = rows.length + 1;
+        const cell = columnName(column) + rowNumber;
+        if (/^-?(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,14})?$/u.test(cellToken.text) &&
+            cellToken.text.replace(/[-.]/gu, '').length <= 15) {
+          numbers.add(cell);
+          continue;
+        }
+        if (!cellToken.text.startsWith('=')) continue;
+        const formula = safeWorksheetFormula(cellToken.text, rowNumber, column);
+        if (formula === null) throw new ArtifactXlsxError('ARTIFACT_XLSX_MARKDOWN_INVALID', 'A spreadsheet formula is unsupported or references a non-previous cell.');
+        formulas.set(cell, formula);
+      }
       values.forEach((value, column) => { longest[column] = Math.max(longest[column]!, value.length); });
       rows.push(values);
       await yieldWhenNeeded(progress, signal);
     }
     sheets.push({
-      name: 'Table ' + (tableIndex + 1), rows,
+      name: 'Table ' + (tableIndex + 1), rows, formulas, numbers,
       widths: longest.map(length => Math.min(48, Math.max(12, Math.min(length, 46) + 2)))
     });
   }
@@ -387,7 +421,9 @@ async function renderWorkbook(markdown: string, revision: number | undefined, si
   return Buffer.from(archive);
 }
 
-/** Build a self-contained workbook with a text summary and one sheet per Markdown table. */
+/** Build a self-contained workbook with a text summary and one sheet per Markdown table.
+ * Whole-cell code spans opt into numeric values and bounded formulas, e.g.
+ * `12` and `=SUM(B2:B3)`. Other Markdown cells remain inert text. */
 export async function renderMarkdownXlsx(markdown: string, options: RenderMarkdownXlsxOptions = {}): Promise<Buffer> {
   checkCancelled(options.signal);
   if (Buffer.byteLength(markdown, 'utf8') > MAX_SOURCE_BYTES) {
