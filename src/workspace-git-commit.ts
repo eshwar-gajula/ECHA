@@ -104,7 +104,7 @@ async function validateGitDirectory(identity: WorkspaceDirectoryIdentity, branch
  */
 export async function executeWorkspaceGitCommit(store: Store, approval: Approval, identity: WorkspaceDirectoryIdentity,
   capability: NativeWorkspaceRoot, addon: NativeWorkspaceAddon, signal: AbortSignal,
-  testHooks?: { afterRefUpdate?: () => Promise<void> }) {
+  testHooks?: { beforeRefUpdate?: () => Promise<void>; afterRefUpdate?: () => Promise<void> }) {
   if (identity.path !== approval.identity.path || identity.device !== approval.identity.device || identity.inode !== approval.identity.inode) {
     throw new Error('GIT_APPROVAL_WORKSPACE_CHANGED');
   }
@@ -134,6 +134,7 @@ export async function executeWorkspaceGitCommit(store: Store, approval: Approval
     }
     try {
       return (await executeFile(executable, ['--no-pager', '--no-optional-locks', '--literal-pathspecs',
+        '--git-dir=' + gitDir, '--work-tree=' + identity.path,
         '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${hooks}`, '-c', 'core.logAllRefUpdates=false',
         '-c', 'commit.gpgSign=false', '-c', 'core.splitIndex=false', ...args], {
         cwd: identity.path, ...(cancellable ? { signal } : {}), timeout: 30_000, maxBuffer: 256 * 1024, windowsHide: true,
@@ -197,6 +198,7 @@ export async function executeWorkspaceGitCommit(store: Store, approval: Approval
     await lock.sync();
     signal.throwIfAborted();
     assertApprovalPermission();
+    await testHooks?.beforeRefUpdate?.();
     refAttempted = true;
     await git(['update-ref', '--no-deref', '-m', 'ECHA approved checkpoint', branch, commit, initial.head], false);
     await testHooks?.afterRefUpdate?.();

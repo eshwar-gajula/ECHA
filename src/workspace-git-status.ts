@@ -6,6 +6,7 @@ import { assertWorkspaceDirectoryIdentity, type WorkspaceDirectoryIdentity } fro
 import { containsLikelySecretContent, isPrivateWorkspacePath } from './workspace-policy.js';
 import { assertDirectGitMetadata } from './workspace-git-diff.js';
 import { resolveWorkspaceGit } from './workspace-git-executable.js';
+import { assertWorktreeMetadata } from './workspace-git-worktree-metadata.js';
 
 const execute = promisify(execFile);
 export type WorkspaceGitStatus = {
@@ -45,6 +46,7 @@ export async function inspectWorkspaceGit(identity: WorkspaceDirectoryIdentity, 
   signal.throwIfAborted();
   await assertWorkspaceDirectoryIdentity(identity);
   await assertDirectGitMetadata(identity, signal);
+  await assertWorktreeMetadata(identity, signal);
   const executable = await resolveWorkspaceGit(identity.path, signal);
   const git = async (args: string[]) => {
     try {
@@ -79,7 +81,10 @@ export async function inspectWorkspaceGit(identity: WorkspaceDirectoryIdentity, 
   const head = (await git(['rev-parse', '--verify', 'HEAD']).catch(() => '')).trim();
   const branches = (await git(['for-each-ref', '--count=128', '--format=%(refname)', 'refs/heads/']))
     .split(/\r?\n/u).filter(ref => ref.startsWith('refs/heads/')).map(ref => ref.slice(11)).filter(safeRef);
+  // Recheck immediately before and after Git consults the administration tree.
+  await assertWorktreeMetadata(identity, signal);
   const worktrees = (await git(['worktree', 'list', '--porcelain', '-z'])).split('\0').filter(value => value.startsWith('worktree '));
+  await assertWorktreeMetadata(identity, signal);
   await assertDirectGitMetadata(identity, signal);
   await assertWorkspaceDirectoryIdentity(identity);
   signal.throwIfAborted();

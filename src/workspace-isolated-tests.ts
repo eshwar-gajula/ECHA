@@ -265,6 +265,10 @@ export async function runIsolatedWorkspaceTests(identity: WorkspaceDirectoryIden
       throw new Error('ISOLATED_RUNNER_UNAVAILABLE');
     }
     deadline.throwIfAborted();
+    // Permission may have been revoked while Docker created or inspected the
+    // container. Starting it executes workspace code, so authorize again.
+    onDispatch?.();
+    deadline.throwIfAborted();
     // Use the inspected immutable ID so name reassignment cannot change the target.
     const result = await docker(['start', '-a', '-i', containerId], deadline, payload);
     // A passing container run is evidence for the captured snapshot only.

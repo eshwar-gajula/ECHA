@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { assertWorkspaceDirectoryIdentity, type WorkspaceDirectoryIdentity } from './workspace-boundary.js';
 import { assertDirectGitMetadata } from './workspace-git-diff.js';
 import { resolveWorkspaceGit } from './workspace-git-executable.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
+import { assertWorktreeMetadata } from './workspace-git-worktree-metadata.js';
 
 const execute = promisify(execFile);
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
@@ -14,32 +14,6 @@ export type WorkspaceGitWorktree = {
   detached: boolean; bare: boolean; locked: boolean; prunable: boolean;
 };
 export type WorkspaceGitWorktrees = { worktrees: WorkspaceGitWorktree[]; truncated: boolean };
-
-/** Git consults its worktree administration directory when listing. Reject
- * redirected metadata without following paths recorded inside its files. */
-async function assertWorktreeMetadata(identity: WorkspaceDirectoryIdentity, signal: AbortSignal) {
-  const root = join(identity.path, '.git', 'worktrees');
-  const queue = [root];
-  let count = 0;
-  while (queue.length) {
-    signal.throwIfAborted();
-    const path = queue.pop()!;
-    const entry = await lstat(path, { bigint: true }).catch(error => {
-      if (path === root && (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw new Error('WORKSPACE_GIT_UNAVAILABLE');
-    });
-    if (!entry) continue;
-    if (entry.isSymbolicLink() || (!entry.isDirectory() && (!entry.isFile() || entry.nlink !== 1n))) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
-    const canonical = await realpath(path).catch(() => '');
-    if (process.platform === 'win32' ? canonical.toLowerCase() !== path.toLowerCase() : canonical !== path) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
-    if (entry.isDirectory()) {
-      const names = await readdir(path).catch(() => { throw new Error('WORKSPACE_GIT_UNAVAILABLE'); });
-      count += names.length;
-      if (count > 4096) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
-      for (const name of names) queue.push(join(path, name));
-    }
-  }
-}
 
 /** Parse the NUL-delimited porcelain format. Paths and lock reasons never leave
  * the server. Numbers are display ordinals for this response, not capabilities. */

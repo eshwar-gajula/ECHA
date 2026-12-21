@@ -28,10 +28,21 @@ export function publicationEvidence(html: string, now = Date.now(), sourceUrl?: 
   const found: PublicationEvidence[] = [];
   // Consume comments and raw-text elements as whole tokens. A string inside a
   // script, comment or template must never masquerade as publisher metadata.
-  const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|noscript|template|textarea|title)\b([^>]{0,2048})>([\s\S]*?)(?:<\/\1\s*>|$)|<\/?[a-z][\w:-]*(?:[^<>"']|"[^"]*"|'[^']*'){0,2048}>/giu;
+  const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|noscript|template|textarea|title)\b([^>]{0,2048})>([\s\S]*?)(?:<\/\1\s*>|$)|<\/?[a-z][\w:-]*(?:[^<>"']|"[^"]*"|'[^']*'){0,2048}>|<![^>]{0,2048}>/giu;
+  let inHead = true, cursor = 0;
   for (const match of html.matchAll(tags)) {
+    // Metadata in article cards or other body content can describe a different
+    // document. Accept publisher meta only while the HTML head remains open.
+    if (html.slice(cursor, match.index).trim()) inHead = false;
+    cursor = match.index + match[0].length;
+    const tag = /^<(\/?)([a-z][\w:-]*)\b/iu.exec(match[0]);
+    if (tag) {
+      const name = tag[2]!.toLowerCase();
+      if ((tag[1] && ['head', 'body', 'html'].includes(name)) ||
+          (!tag[1] && !['html', 'head', 'base', 'link', 'meta', 'title', 'script', 'style', 'noscript', 'template'].includes(name))) inHead = false;
+    }
     if (!match[1]) {
-      if (!/^<meta\b/iu.test(match[0])) continue;
+      if (!inHead || !/^<meta\b/iu.test(match[0])) continue;
       const attrs = attributes(match[0]);
       const key = (attrs.get('property') ?? attrs.get('name') ?? '').toLowerCase();
       if (!['article:published_time', 'datepublished', 'pubdate'].includes(key)) continue;

@@ -9,12 +9,28 @@ const meta = '<meta property="article:published_time" content="2025-05-10">';
 const article = (identifier: string, date: string) => '<script type="application/ld+json">' +
   JSON.stringify({ '@type': 'NewsArticle', url: identifier, datePublished: date }) + '</script>';
 
+test('body metadata cannot assign or contradict the page publication date', () => {
+  const unrelated = '<meta property="article:published_time" content="2025-01-01">';
+  for (const body of ['<body>', '<main>', '<article>', '<div>', 'visible text']) {
+    const page = `<html><head></head>${body}${unrelated}`;
+    assert.equal(publicationEvidence(page, now, url), null, body);
+    assert.deepEqual(publicationEvidence(`<html><head>${meta}</head>${body}${unrelated}`, now, url),
+      { date: '2025-05-10T00:00:00.000Z', basis: 'publisher-meta' });
+  }
+  assert.deepEqual(publicationEvidence(`<!doctype html><html><head>${meta}</head>`, now, url),
+    { date: '2025-05-10T00:00:00.000Z', basis: 'publisher-meta' });
+  // A body JSON-LD article can still establish a date when its identity matches.
+  assert.deepEqual(publicationEvidence(`<body>${article(url, '2025-05-10')}</body>`, now, url),
+    { date: '2025-05-10T00:00:00.000Z', basis: 'article-jsonld' });
+});
+
 test('publication declarations inside comments, raw text and attributes are ignored', () => {
   for (const html of [`<!-- ${meta} -->`, `<script>const example = '${meta}';</script>`,
     `<style>${meta}</style>`, `<template>${meta}</template>`, `<textarea>${meta}</textarea>`,
     `<div data-example='${meta}'>Example</div>`]) {
     assert.equal(publicationEvidence(html, now, url), null, html);
-    assert.deepEqual(publicationEvidence(html + meta, now, url),
+    const inBody = html.startsWith('<div') || html.startsWith('<textarea');
+    assert.deepEqual(publicationEvidence(html + meta, now, url), inBody ? null :
       { date: '2025-05-10T00:00:00.000Z', basis: 'publisher-meta' });
   }
 });

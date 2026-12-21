@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Value } from 'typebox/value';
 import { gitPrepareInput, gitApproveInput, gitCommitInput, gitPrepareResponse, gitApproveResponse, gitRevokeResponse, gitCommitResponse } from '../src/workspace-git-contracts.js';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadNativeWorkspaceAddon } from '../src/native-workspace.js';
@@ -16,6 +16,45 @@ import { createWorkspaceGitApi } from '../src/workspace-git-api.js';
 import { setProjectPermissions } from '../src/project-permissions.js';
 
 const addon = loadNativeWorkspaceAddon();
+
+test('Git publication cannot fall back to an ancestor repository when workspace metadata changes', { skip: !addon }, async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'echa-git-ancestor-'));
+  const workspace = join(parent, 'nested');
+  const store = new Store(':memory:');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, windowsHide: true, stdio: 'pipe' }).toString().trim();
+  try {
+    git(parent, 'init', '-b', 'main');
+    writeFileSync(join(parent, 'app.ts'), 'old\n');
+    git(parent, 'add', '--', 'app.ts');
+    git(parent, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Initial');
+    const initial = git(parent, 'rev-parse', 'HEAD');
+    git(parent, 'clone', '--no-hardlinks', '--', parent, workspace);
+    writeFileSync(join(workspace, 'app.ts'), 'new\n');
+    const identity = await captureWorkspaceDirectoryIdentity(workspace); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    const headPath = join(workspace, '.git', 'HEAD');
+    const backupHead = join(workspace, '.git', 'HEAD.saved');
+    try {
+      const project = store.createProject('Project'), task = store.createTask(project.id, 'Task');
+      store.transitionTask(project.id, task.id, task.revision, 'running');
+      const patch = store.createPatchProposal(project.id, task.id, 'app.ts', 'old\n', 'new\n', new Date(Date.now() + 60_000).toISOString());
+      store.setPatchProposalState(project.id, patch.id, 'pending', 'applying');
+      store.setPatchProposalApplied(project.id, patch.id, 'fixture');
+      const signal = new AbortController().signal;
+      const prepared = await prepareWorkspaceGitCommit(store, project.id, task.id, identity, capability, addon!, [patch.id], signal);
+      try {
+        const result = await executeWorkspaceGitCommit(store, { projectId: project.id, taskId: task.id, identity, patchIds: [patch.id],
+          fingerprint: prepared.fingerprint, message: 'Reviewed change', expiresAt: Date.now() + 300_000 }, identity, capability, addon!, signal,
+        { beforeRefUpdate: async () => { renameSync(headPath, backupHead); } });
+        assert.equal(result.status, 'uncertain');
+      } finally { if (existsSync(backupHead)) renameSync(backupHead, headPath); }
+      assert.equal(git(parent, 'rev-parse', 'HEAD'), initial);
+      assert.equal(git(workspace, 'rev-parse', 'HEAD'), initial);
+      assert.equal(git(workspace, 'diff', '--cached', '--name-only'), '');
+      assert.equal(readFileSync(join(workspace, 'app.ts'), 'utf8'), 'new\n');
+    } finally { capability.close?.(); }
+  } finally { store.close(); rmSync(parent, { recursive: true, force: true }); }
+});
 
 test('reviewed new files enter an isolated Git checkpoint without staging unrelated work', { skip: !addon }, async () => {
   const directory = mkdtempSync(join(tmpdir(), 'echa-git-create-'));

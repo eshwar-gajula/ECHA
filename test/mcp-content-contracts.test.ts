@@ -53,8 +53,8 @@ test('changing project privacy cancels an in-flight remote MCP read before cloud
     assert.equal((await update(0, 'local-only')).status, 200);
     assert.equal((await update(1, 'cloud-assisted')).status, 200);
     const response = await pending;
-    assert.equal(response.status, 409);
-    assert.doesNotMatch(await response.text(), /Guide content/u);
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: 'PROJECT_PRIVACY_RESTRICTED' });
   } finally {
     await app.dispose(); store.close(); server.closeAllConnections(); server.close(); await once(server, 'close');
     for (const key of ['ECHA_MCP_TRANSPORT', 'ECHA_MCP_URL', 'ECHA_MCP_ALLOWED_TOOLS', 'ECHA_MCP_ALLOWED_RESOURCES', 'ECHA_MCP_ALLOWED_PROMPTS']) {

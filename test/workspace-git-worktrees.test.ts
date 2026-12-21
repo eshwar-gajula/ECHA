@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { Value } from 'typebox/value';
 import { captureWorkspaceDirectoryIdentity } from '../src/workspace-boundary.js';
 import { inspectWorkspaceGitWorktrees, parseWorkspaceGitWorktrees } from '../src/workspace-git-worktrees.js';
+import { inspectWorkspaceGit } from '../src/workspace-git-status.js';
 import { gitWorktreesResponse } from '../src/workspace-git-contracts.js';
 import { createWorkspaceGitApi } from '../src/workspace-git-api.js';
 import { Store } from '../src/storage.js';
@@ -51,6 +52,7 @@ test('real registered worktrees are read without modifying dirty files or disclo
     const adminFile = join(workspace, '.git', 'worktrees', 'private-linked', 'locked');
     await link(adminFile, join(root, 'linked-admin-file'));
     await assert.rejects(inspectWorkspaceGitWorktrees(identity, signal), /WORKSPACE_GIT_UNAVAILABLE/u);
+    await assert.rejects(inspectWorkspaceGit(identity, signal), /WORKSPACE_GIT_UNAVAILABLE/u);
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }); }
 });
 

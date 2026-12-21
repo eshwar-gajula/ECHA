@@ -130,12 +130,13 @@ export const researchOpenApiPaths = {
     operationId: 'finalizeResearchReport', description: 'Revalidate source snapshots and explicit review, then save an immutable receipt. Review does not establish factual truth.',
     requestBody: body(durableResearchReportFinalizeSchema), responses: { 200: response('Final report and receipt', durableResearchReportSchema), ...reportErrors } } },
   '/v1/projects/{projectId}/research/reports/{reportId}/export/{format}': { parameters: [projectParameter, reportParameter,
-    { name: 'format', in: 'path', required: true, schema: Type.Union([Type.Literal('pdf'), Type.Literal('docx')]) }], get: {
+    { name: 'format', in: 'path', required: true, schema: Type.Union([Type.Literal('pdf'), Type.Literal('docx'), Type.Literal('pptx')]) }], get: {
     operationId: 'exportFinalResearchReport', description: 'Export a receipt-verified final report at the specified revision. Includes source URLs and receipt digest. No external requests are made.',
     parameters: [{ name: 'revision', in: 'query', required: true, schema: revision }], responses: {
       200: { description: 'Document bytes with x-echa-content-sha256 and attachment disposition', content: {
         'application/pdf': { schema: Type.String({ format: 'binary' }) },
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': { schema: Type.String({ format: 'binary' }) } } },
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': { schema: Type.String({ format: 'binary' }) },
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation': { schema: Type.String({ format: 'binary' }) } } },
       ...reportErrors, 413: error('Document exceeds rendering limits'), 429: error('Export capacity reached'), 503: error('Export unavailable') } } },
   '/v1/projects/{projectId}/research/report': { parameters: [projectParameter], post: {
     operationId: 'prepareResearchReport', description: 'Build a report from saved, hash-verified sources. Finalization requires explicit review of each exact entry. Review acknowledges content and does not establish factual truth. No external request is made.',

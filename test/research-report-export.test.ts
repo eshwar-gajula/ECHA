@@ -6,9 +6,17 @@ import { parseDocument } from '../src/documents.js';
 import { createApi } from '../src/api.js';
 import { DurableResearchReports } from '../src/durable-research-reports.js';
 import { RemoteResearchStore } from '../src/remote-research-store.js';
+import { researchOpenApiPaths } from '../src/research-api-contracts.js';
 import { Store } from '../src/storage.js';
 
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+test('research export OpenAPI advertises every supported document format', () => {
+  const path = researchOpenApiPaths['/v1/projects/{projectId}/research/reports/{reportId}/export/{format}'];
+  const format = path.parameters.find(parameter => parameter.name === 'format')!;
+  const schema = JSON.stringify(format.schema);
+  for (const value of ['pdf', 'docx', 'pptx']) assert.ok(schema.includes(`"const":"${value}"`));
+  assert.ok('application/vnd.openxmlformats-officedocument.presentationml.presentation' in path.get.responses[200].content);
+});
 test('final research documents preserve sources and receipt while enforcing scope and revision', async () => {
   const store = new Store(':memory:'), token = randomBytes(32).toString('hex');
   const api = createApi(store, token), reports = new DurableResearchReports(store), sources = new RemoteResearchStore(store);

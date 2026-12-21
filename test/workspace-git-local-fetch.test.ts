@@ -29,6 +29,14 @@ test('approved local fetch updates only its tracking ref and preserves dirty fil
     const { preview, binding } = await prepareWorkspaceLocalFetch(identity, source, signal);
     assert.equal(preview.sourceHead, git(source, 'rev-parse', 'HEAD')); assert.equal(preview.previous, null);
     assert.doesNotMatch(JSON.stringify(preview), /echa-local-fetch-test|source\\/u);
+    // A revoked approval must prevent even the object transfer, which writes
+    // into .git/objects before any tracking ref is updated.
+    assert.throws(() => git(workspace, 'cat-file', '-e', preview.sourceHead));
+    await assert.rejects(executeWorkspaceLocalFetch(binding, source, signal, () => {
+      throw new Error('PROJECT_PERMISSION_DENIED');
+    }), /PROJECT_PERMISSION_DENIED/u);
+    assert.throws(() => git(workspace, 'cat-file', '-e', preview.sourceHead));
+    assert.throws(() => git(workspace, 'rev-parse', '--verify', 'refs/remotes/echa-local/main'));
     const result = await executeWorkspaceLocalFetch(binding, source, signal);
     assert.equal(result.status, 'updated');
     assert.equal(git(workspace, 'rev-parse', 'refs/remotes/echa-local/main'), preview.sourceHead);
@@ -36,9 +44,11 @@ test('approved local fetch updates only its tracking ref and preserves dirty fil
     assert.equal(await readFile(join(workspace, 'unrelated.txt'), 'utf8'), 'preserve');
     assert.equal(git(workspace, 'diff', '--cached', '--name-only'), '');
     const denied = await prepareWorkspaceLocalFetch(identity, source, signal);
+    let authorizationChecks = 0;
     await assert.rejects(executeWorkspaceLocalFetch(denied.binding, source, signal, () => {
-      throw new Error('PROJECT_PERMISSION_DENIED');
+      if (++authorizationChecks === 2) throw new Error('PROJECT_PERMISSION_DENIED');
     }), /PROJECT_PERMISSION_DENIED/u);
+    assert.equal(authorizationChecks, 2);
     assert.equal(git(workspace, 'rev-parse', 'refs/remotes/echa-local/main'), preview.sourceHead);
     const stale = await prepareWorkspaceLocalFetch(identity, source, signal);
     commit(source, 'Moved source');

@@ -9,6 +9,24 @@ import { isolatedTestFingerprint, runIsolatedWorkspaceTests, selectIsolatedNodeT
 
 const addon = loadNativeWorkspaceAddon();
 
+test('revocation during container inspection prevents test execution and cleans up', {
+  skip: !addon || process.env.ECHA_TEST_DOCKER !== '1'
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-isolated-revoked-'));
+  try {
+    writeFileSync(join(root, 'sample.test.js'), 'throw new Error("must not execute");');
+    const identity = await captureWorkspaceDirectoryIdentity(root); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    try {
+      let checks = 0;
+      await assert.rejects(runIsolatedWorkspaceTests(identity, capability, addon!, new AbortController().signal, undefined, () => {
+        if (++checks === 2) throw new Error('PROJECT_PERMISSION_DENIED');
+      }), /PROJECT_PERMISSION_DENIED/u);
+      assert.equal(checks, 2, 'permission was checked before create and again before start');
+    } finally { capability.close?.(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('real workspace test container enforces its runtime filesystem, network and privilege boundaries', {
   skip: !addon || process.env.ECHA_TEST_DOCKER !== '1'
 }, async () => {

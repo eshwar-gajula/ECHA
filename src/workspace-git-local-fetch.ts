@@ -123,11 +123,15 @@ export async function prepareWorkspaceLocalFetch(workspace: WorkspaceDirectoryId
 /** Fetch objects from the configured local repository only, then CAS-update
  * the dedicated tracking ref. The working tree and index are never checked out. */
 export async function executeWorkspaceLocalFetch(binding: FetchBinding, sourcePath: string | undefined, signal: AbortSignal,
-  authorizeRefUpdate: () => void = () => {}) {
+  authorizeWrite: () => void = () => {}) {
   return withHooks(async hooks => {
     const fresh = await inspectBinding(binding.workspace, sourcePath, signal, hooks);
     if (fresh.fingerprint !== binding.fingerprint) throw new Error('GIT_FETCH_APPROVAL_STALE');
     const git = await gitRunner(binding.workspace, signal, hooks);
+    // Fetch itself writes objects, even without a refspec. Recheck permission
+    // immediately before dispatch as well as before publishing the ref.
+    authorizeWrite();
+    signal.throwIfAborted();
     await git(['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--no-auto-maintenance',
       '--no-prune', '--no-prune-tags', '--refmap=', '--', join(binding.source.path, '.git'), binding.sourceHead]);
     await assertWorkspaceDirectoryIdentity(binding.workspace);
@@ -137,7 +141,7 @@ export async function executeWorkspaceLocalFetch(binding: FetchBinding, sourcePa
     if (latest.fingerprint !== binding.fingerprint) throw new Error('GIT_FETCH_APPROVAL_STALE');
     // Permissions can change while Git transfers objects. Recheck before the
     // only ref mutation, outside the uncertain-outcome catch below.
-    authorizeRefUpdate();
+    authorizeWrite();
     signal.throwIfAborted();
     // CAS prevents overwriting a tracking ref changed by another process.
     // If update-ref fails or is interrupted, callers must inspect the ref.
