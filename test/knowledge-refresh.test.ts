@@ -134,6 +134,28 @@ test('approved refresh updates attribution for a touched file without changing i
   } finally { await refresh.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
+test('the first successful scan publishes readiness once even when the index is unchanged', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-refresh-ready-')), root = join(dir, 'workspace');
+  mkdirSync(root); writeFileSync(join(root, 'a.md'), 'Unchanged.');
+  const store = new Store(':memory:'), project = store.createProject('Ready'), other = store.createProject('Other');
+  let now = 1000;
+  const refresh = new KnowledgeRefresh(store, { allowedRoot: async () => dir, intervalMs: 1000, now: () => now });
+  try {
+    await synchronizeProjectKnowledge(store, project.id, root, { allowedRoot: dir });
+    const generation = store.getKnowledgeSyncGeneration(project.id)!;
+    await refresh.enable(project.id, generation);
+    assert.equal(refresh.status(project.id).state, 'pending');
+    await refresh.tick();
+    assert.equal(refresh.status(project.id).state, 'ready');
+    assert.equal(store.getKnowledgeSyncGeneration(project.id), generation);
+    now += 1000; await refresh.tick();
+    const events = store.events(project.id).filter(event => event.type === 'knowledge.refresh-ready');
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0]?.payload, {});
+    assert.equal(store.events(other.id).filter(event => event.type === 'knowledge.refresh-ready').length, 0);
+  } finally { await refresh.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
 test('knowledge refresh records scoped consent, retry, recovery and revocation without paths', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'echa-refresh-activity-')), root = join(dir, 'workspace');
   mkdirSync(root); writeFileSync(join(root, 'a.md'), 'Original.');

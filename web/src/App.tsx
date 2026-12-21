@@ -15,7 +15,7 @@ import { agentRunActivityQueryOptions, personalAgentActivityQueryOptions, person
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { KnowledgeSearchControls, semanticKnowledgeKey, type KnowledgeSearchMode } from './ui/knowledge-search-controls';
-import { knowledgeIndexChanged } from './ui/knowledge-index-events';
+import { knowledgeIndexChanged, knowledgeRefreshChanged } from './ui/knowledge-index-events';
 import { KnowledgeSearchFeedback } from './ui/knowledge-search-feedback';
 import { KnowledgeRefreshControls } from './ui/knowledge-refresh-controls';
 import { PluginScopeConfirmation } from './ui/plugin-scope-confirmation';
@@ -1361,6 +1361,9 @@ export function App() {
       if (event.type.startsWith('knowledge.')) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeSources(projectId) });
         void queryClient.invalidateQueries({ queryKey: semanticKnowledgeKey(projectId) });
+      }
+      if (knowledgeRefreshChanged(event.type)) {
+        void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'knowledge-refresh'] });
       }
       if (knowledgeIndexChanged(event.type)) {
         // Search and preview responses can arrive after a background sync.

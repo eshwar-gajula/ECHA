@@ -2020,8 +2020,8 @@ export class Store {
   }
 
   /** Record only the outcome of an opt-in local knowledge refresh. */
-  recordKnowledgeRefreshActivity(projectId: string, outcome: 'enabled' | 'disabled' | 'root-revoked' | 'retrying' | 'recovered'): void {
-    if (!this.getProject(projectId) || !['enabled', 'disabled', 'root-revoked', 'retrying', 'recovered'].includes(outcome)) return;
+  recordKnowledgeRefreshActivity(projectId: string, outcome: 'enabled' | 'disabled' | 'root-revoked' | 'retrying' | 'recovered' | 'ready'): void {
+    if (!this.getProject(projectId) || !['enabled', 'disabled', 'root-revoked', 'retrying', 'recovered', 'ready'].includes(outcome)) return;
     this.event(projectId, `knowledge.refresh-${outcome}`, {});
   }
 

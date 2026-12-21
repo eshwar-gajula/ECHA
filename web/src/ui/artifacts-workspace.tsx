@@ -122,6 +122,7 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
   const draftBaseRef = useRef<ArtifactDraftBase | null>(null);
   const scopeRef = useRef<ArtifactScope>({ projectId, artifactId: null });
   const operationRef = useRef<symbol | null>(null);
+  const markdownExportControllerRef = useRef<AbortController | null>(null);
   const pdfExportControllerRef = useRef<AbortController | null>(null);
   const docxExportControllerRef = useRef<AbortController | null>(null);
   const xlsxExportControllerRef = useRef<AbortController | null>(null);
@@ -216,6 +217,7 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
   }, [projectId]);
 
   useEffect(() => () => {
+    markdownExportControllerRef.current?.abort();
     pdfExportControllerRef.current?.abort();
     docxExportControllerRef.current?.abort();
     xlsxExportControllerRef.current?.abort();
@@ -382,24 +384,28 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
 
   const downloadArtifact = async () => {
     if (!client || !projectId || !artifact || busy) return;
+    const version = historyVersion ?? artifact.version;
     const actionScope: ArtifactScope = { projectId, artifactId: artifact.id };
     const token = Symbol('artifact-download');
+    const controller = new AbortController();
+    markdownExportControllerRef.current = controller;
     operationRef.current = token;
     setBusy('download');
     setError('');
-    setStatus('Preparing the Markdown download…');
+    setStatus(`Preparing Markdown for revision ${version}…`);
     try {
-      const { blob, fileName } = await client.downloadProjectArtifact(projectId, artifact.id);
-      if (!isScopeCurrent(actionScope)) return;
+      const { blob, fileName } = await client.downloadProjectArtifactMarkdown(projectId, artifact.id, version, controller.signal);
+      if (!isScopeCurrent(actionScope) || controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = fileName;
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-      setStatus('Download started.');
+      setStatus(`Revision ${version} Markdown download started.`);
     } catch (problem) {
       if (!isScopeCurrent(actionScope)) return;
+      if (controller.signal.aborted) { setStatus('Markdown export cancelled.'); return; }
       setStatus('');
       setError(artifactMessage(problem));
     } finally { finishOperation(token); }
@@ -689,9 +695,12 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
                         onClick={() => void checkForUpdates()} disabled={busy !== null} aria-busy={busy === 'refresh'}>
                         <RefreshCw aria-hidden="true" />Check for updates
                       </Button>
-                      <Button variant="outline" size="sm" type="button" data-artifact-action="export" onClick={() => void downloadArtifact()} disabled={busy !== null} aria-busy={busy === 'download'}>
-                        <ArrowDownToLine aria-hidden="true" />Export Markdown
+                      <Button variant="outline" size="sm" type="button" data-artifact-action="export" onClick={() => void downloadArtifact()} disabled={busy !== null} aria-busy={busy === 'download'}
+                        aria-label={`Export revision ${historyVersion ?? artifact.version} as Markdown`}>
+                        <ArrowDownToLine aria-hidden="true" />Export Markdown · v{historyVersion ?? artifact.version}
                       </Button>
+                      {busy === 'download' && <Button variant="ghost" size="sm" type="button" data-artifact-action="cancel-markdown-export"
+                        onClick={() => markdownExportControllerRef.current?.abort()}>Cancel Markdown export</Button>}
                       <Button variant="outline" size="sm" type="button" data-artifact-action="export-pdf"
                         data-artifact-version={historyVersion ?? artifact.version}
                         onClick={() => void exportArtifactPdf()} disabled={busy !== null} aria-busy={busy === 'pdf-export'}

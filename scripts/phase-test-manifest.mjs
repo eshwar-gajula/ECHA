@@ -1,6 +1,6 @@
 // Reviewed test selections for the 19 roadmap phases. A passing selection does not close a phase gate.
 export const phaseTests = [
-  ['acceptance-gate', 'verify-release'],
+  ['acceptance-gate', 'checkpoint-verification', 'verify-release'],
   ['foundation', 'tasks', 'task-contracts', 'database-recovery'],
   ['models', 'model-routing-reliability', 'structured-output', 'provider-circuit-breaker', 'benchmark-local-inference', 'model-coordination-serialization', 'model-coordination'],
   ['harness', 'task-plan', 'task-questions', 'workspace-scope'],

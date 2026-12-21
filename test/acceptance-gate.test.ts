@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { evaluateAcceptance, parseRequirementStatuses, readAcceptanceReceipt, verifyAcceptanceEvidence } from '../scripts/check-acceptance.mjs';
+import { evaluateAcceptance, parseRequirementStatuses, readAcceptanceReceipt, verifyAcceptanceEvidence, verifyPhaseEvidence } from '../scripts/check-acceptance.mjs';
 
 const matrix = readFileSync('docs/implementation/TRACEABILITY.md', 'utf8');
 const state = JSON.parse(readFileSync('docs/implementation/state.json', 'utf8'));
@@ -84,6 +84,11 @@ test('verified requirements need an intact, scoped, successful evidence receipt'
     };
     const reference = write(receipt);
     assert.equal(verifyAcceptanceEvidence(root, 1, reference), true);
+    assert.equal(verifyPhaseEvidence(root, 1, reference), false, 'a requirement receipt cannot verify a phase');
+    const phaseReference = write({ ...receipt, requirementId: undefined, phaseId: 1 });
+    assert.equal(verifyPhaseEvidence(root, 1, phaseReference), true);
+    assert.equal(verifyPhaseEvidence(root, 2, phaseReference), false);
+    write(receipt);
     writeFileSync(join(root, 'source.ts'), 'export const changed = true;');
     assert.equal(verifyAcceptanceEvidence(root, 1, reference), false, 'untracked source invalidates old evidence');
     git('add', 'source.ts');
@@ -108,5 +113,9 @@ test('verified requirements need an intact, scoped, successful evidence receipt'
     const report = evaluateAcceptance(allVerified, phaseState);
     assert.equal(report.releaseReady, false);
     assert.ok(report.missingEvidence.includes(1));
+    const allPhases = evaluateAcceptance(allVerified, phaseState, () => true);
+    assert.equal(allPhases.releaseReady, false, 'verified phases also require scoped receipts');
+    assert.equal(allPhases.missingPhaseEvidence.length, 19);
+    assert.equal(evaluateAcceptance(allVerified, phaseState, () => true, () => true).releaseReady, true);
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

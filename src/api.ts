@@ -2918,6 +2918,25 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       ? c.json(result)
       : c.json({ error: 'PROJECT_ARTIFACT_VERSIONS_RESPONSE_INVALID' }, 500);
   });
+  app.get('/v1/projects/:projectId/artifacts/:artifactId/versions/:version/export.md', c => {
+    const { projectId, artifactId, version: text } = c.req.param();
+    const version = Number(text);
+    if (!/^\d{1,7}$/u.test(text) || !Number.isSafeInteger(version) || version < 1 || version > 1_000_000) {
+      return c.json({ error: 'INVALID_PROJECT_ARTIFACT_VERSION' }, 400);
+    }
+    const artifact = store.getProjectArtifactVersion(projectId, artifactId, version);
+    if (!artifact) return c.json({ error: 'PROJECT_ARTIFACT_VERSION_NOT_FOUND' }, 404);
+    if (artifact.format !== 'markdown') return c.json({ error: 'PROJECT_ARTIFACT_FORMAT_UNSUPPORTED' }, 415);
+    const filename = /^echa-(response|chart|diagram)-([0-9a-f]{8})\.md$/u.exec(artifact.name);
+    if (!filename || filename[2] !== artifact.id.slice(0, 8)) return c.json({ error: 'PROJECT_ARTIFACT_ID_INVALID' }, 500);
+    const bytes = Buffer.from(artifact.content, 'utf8');
+    c.header('content-type', 'text/markdown; charset=utf-8');
+    c.header('content-disposition', `attachment; filename="echa-${filename[1]}-${filename[2]}-v${version}.md"`);
+    c.header('content-length', String(bytes.byteLength));
+    c.header('cache-control', 'private, no-store');
+    c.header('x-content-type-options', 'nosniff');
+    return c.body(bytes);
+  });
   app.get('/v1/projects/:projectId/artifacts/:artifactId/versions/:version/export.pdf', async c => {
     const { projectId, artifactId } = c.req.param();
     const versionText = c.req.param('version');

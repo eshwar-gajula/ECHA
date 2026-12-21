@@ -53,7 +53,7 @@ export function readAcceptanceReceipt(path) {
   } finally { closeSync(fd); }
 }
 
-export function verifyAcceptanceEvidence(root, id, reference) {
+function verifyScopedEvidence(root, subject, id, reference) {
   if (!reference || typeof reference.path !== 'string' || typeof reference.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/u.test(reference.sha256) || !/^docs\/implementation\/evidence\/[A-Za-z0-9._/-]+\.json$/u.test(reference.path)) return false;
   try {
@@ -65,7 +65,7 @@ export function verifyAcceptanceEvidence(root, id, reference) {
     const bytes = readAcceptanceReceipt(path);
     if (createHash('sha256').update(bytes).digest('hex') !== reference.sha256) return false;
     const receipt = JSON.parse(bytes.toString('utf8'));
-    const valid = receipt.schemaVersion === 1 && receipt.requirementId === id && receipt.outcome === 'passed' &&
+    const valid = receipt.schemaVersion === 1 && receipt[subject] === id && receipt.outcome === 'passed' &&
       receipt.exitCode === 0 && typeof receipt.command === 'string' && receipt.command.trim().length > 0 &&
       receipt.command.length <= 1000 && typeof receipt.sourceCommit === 'string' && /^[a-f0-9]{7,64}$/u.test(receipt.sourceCommit) &&
       ['automated', 'live', 'manual'].includes(receipt.evidenceType);
@@ -90,7 +90,15 @@ export function verifyAcceptanceEvidence(root, id, reference) {
   } catch { return false; }
 }
 
-export function evaluateAcceptance(markdown, state, verifyEvidence = () => false) {
+export function verifyAcceptanceEvidence(root, id, reference) {
+  return verifyScopedEvidence(root, 'requirementId', id, reference);
+}
+
+export function verifyPhaseEvidence(root, id, reference) {
+  return verifyScopedEvidence(root, 'phaseId', id, reference);
+}
+
+export function evaluateAcceptance(markdown, state, verifyEvidence = () => false, verifyPhase = () => false) {
   const requirements = parseRequirementStatuses(markdown);
   const phases = state?.phases;
   if (!phases || Object.keys(phases).length !== 19 ||
@@ -103,14 +111,17 @@ export function evaluateAcceptance(markdown, state, verifyEvidence = () => false
   const missingEvidence = [...requirements].filter(([id, status]) => status === 'Verified' &&
     !verifyEvidence(id, state?.acceptanceEvidence?.[String(id)])).map(([id]) => id);
   const unverifiedPhases = Object.keys(phases).filter(id => phases[id] !== 'verified').map(Number);
-  return { requirements: counts, unresolved, missingEvidence, unverifiedPhases,
-    releaseReady: state.releaseReady === true && !unresolved.length && !missingEvidence.length && !unverifiedPhases.length };
+  const missingPhaseEvidence = Object.keys(phases).filter(id => phases[id] === 'verified' &&
+    !verifyPhase(Number(id), state?.phaseEvidence?.[id])).map(Number);
+  return { requirements: counts, unresolved, missingEvidence, unverifiedPhases, missingPhaseEvidence,
+    releaseReady: state.releaseReady === true && !unresolved.length && !missingEvidence.length && !unverifiedPhases.length && !missingPhaseEvidence.length };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const report = evaluateAcceptance(readFileSync('docs/implementation/TRACEABILITY.md', 'utf8'),
     JSON.parse(readFileSync('docs/implementation/state.json', 'utf8')),
-    (id, reference) => verifyAcceptanceEvidence(process.cwd(), id, reference));
+    (id, reference) => verifyAcceptanceEvidence(process.cwd(), id, reference),
+    (id, reference) => verifyPhaseEvidence(process.cwd(), id, reference));
   console.log(JSON.stringify(report, null, 2));
   if (process.argv.includes('--release') && !report.releaseReady) process.exitCode = 1;
 }

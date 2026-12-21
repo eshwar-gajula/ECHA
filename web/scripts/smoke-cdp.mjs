@@ -8988,15 +8988,17 @@ async function main() {
       await waitFor(async () => await evaluate(`document.querySelector('.artifacts-version[data-artifact-version="1"]')?.getAttribute('aria-pressed') === 'true'`),
         'restore selected version one before the existing restore flow');
       const completedDownloadsBeforeWorkspaceExport = [...projectArtifactDownloads.values()].filter(download => download.state === 'completed').length;
-      if (existsSync(downloadedFile)) unlinkSync(downloadedFile);
+      const historicalMarkdownName = artifactMetadata.name.replace(/\.md$/u, '-v1.md');
+      const historicalMarkdownFile = join(temp, historicalMarkdownName);
+      if (existsSync(historicalMarkdownFile)) unlinkSync(historicalMarkdownFile);
       await click('[data-artifact-action="export"]');
       await waitFor(async () => [...projectArtifactDownloads.values()].filter(download => download.state === 'completed').length > completedDownloadsBeforeWorkspaceExport,
         'artifact workspace export completion', 15_000);
       assert.ok([...projectArtifactDownloads.values()].filter(download => download.state === 'completed').slice(completedDownloadsBeforeWorkspaceExport).some(download =>
-        download.suggestedFilename === artifactMetadata.name && download.state === 'completed'),
-      'The project editor exports through the authenticated artifact download route.');
-      await waitFor(async () => existsSync(downloadedFile), 'exported Markdown file flush', 5_000);
-      assert.equal(readFileSync(downloadedFile, 'utf8'), source.content, 'Export contains the exact restored revision content.');
+        download.suggestedFilename === historicalMarkdownName && download.state === 'completed'),
+      'The project editor exports the selected immutable Markdown revision.');
+      await waitFor(async () => existsSync(historicalMarkdownFile), 'exported Markdown file flush', 5_000);
+      assert.equal(readFileSync(historicalMarkdownFile, 'utf8'), source.content, 'Export contains the exact historical revision content.');
       await click('button[aria-label="Remove artifact"]');
       await waitFor(async () => await evaluate(`Boolean(document.querySelector('#artifact-remove-confirmation'))`), 'accessible editor removal confirmation');
       assert.equal(await evaluate(`document.activeElement?.dataset.artifactAction === 'confirm-remove'`), true,
@@ -9015,9 +9017,18 @@ async function main() {
       await click(`.conversation-item[data-conversation-id="${smokeConversation.id}"]`);
       await waitFor(async () => await evaluate(`document.querySelector('[data-artifact-message="${source.id}"]')?.textContent.includes('Saved · Markdown')`),
         'project artifact status after restart');
-      await click(`${action} button[data-artifact-action="preview"]`);
+      const reloadedPreviewButton = `${action} button[data-artifact-action="preview"]`;
+      await waitFor(async () => await evaluate(`Boolean(document.querySelector(${JSON.stringify(reloadedPreviewButton + ':not(:disabled)')}))`),
+        'reloaded artifact preview action enabled');
+      await evaluate(`document.querySelector(${JSON.stringify(reloadedPreviewButton)})?.focus()`);
+      await press('Enter', 'Enter', 13);
       await waitFor(async () => await evaluate(`Boolean(document.querySelector('[aria-label="Preview ${artifactMetadata.name}"] .echa-markdown')?.textContent.trim())`),
-        'non-empty persistent artifact preview after reload');
+        'non-empty persistent artifact preview after reload').catch(async error => {
+          const state = await evaluate(`JSON.stringify({action:document.querySelector(${JSON.stringify(reloadedPreviewButton)})?.outerHTML,
+            preview:document.querySelector('.project-artifact-preview')?.innerText.slice(0,200),
+            alerts:Array.from(document.querySelectorAll('[role="alert"]'), node=>node.textContent?.slice(0,160))})`);
+          throw new Error(`${error.message}; reloaded preview state=${state}`);
+        });
       await click(`${action} button[data-artifact-action="remove"]`);
       await waitFor(async () => await evaluate(`Boolean(document.querySelector(${JSON.stringify(`${action} .project-artifact-confirm`)}))`), 'artifact deletion confirmation');
       await click(`${action} [data-artifact-action="confirm-delete"]`);

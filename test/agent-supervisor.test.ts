@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentSupervisorRuns } from '../src/agent-supervisor-runs.js';
+import { agentSupervisorRunSchema } from '../src/agent-supervisor.js';
+import { Value } from 'typebox/value';
 import { Harness, type RunOptions } from '../src/harness.js';
 import { createApi } from '../src/api.js';
 import { ModelRegistry } from '../src/models.js';
@@ -496,6 +498,31 @@ test('successful parallel reports produce a local structured synthesis and one r
     assert.ok(assignments.every(assignment => store.getAgentAssignment(project.id, parent.id, assignment.id)?.results[0]?.claimState === 'reported'));
     assert.equal(store.listAgentAssignmentConflicts(project.id, parent.id)[0]?.status, 'unresolved');
   } finally { app.dispose(); store.close(); }
+});
+
+test('supervisor finalization ignores conflicting reports from a different run', () => {
+  const store = new Store(':memory:');
+  try {
+    const { project, parent, assignments } = createTasks(store, 1);
+    const first = store.createAgentSupervisorRun(project.id, parent.id, 'first-scope').run;
+    assert.equal(settleSupervisorChildren(store, project.id, parent.id, first.id, assignments).state, 'completed');
+    const secondAssignment = store.createAgentAssignment(project.id, parent.id, assignmentInput(1), 'second-scope-assignment');
+    const second = store.createAgentSupervisorRun(project.id, parent.id, 'second-scope').run;
+    const settled = settleSupervisorChildren(store, project.id, parent.id, second.id, [secondAssignment]);
+    assert.equal(store.listAgentAssignmentConflicts(project.id, parent.id).length, 1, 'The parent still exposes the disagreement.');
+    assert.equal(settled.state, 'completed', 'A run with one independently completed child has no internal conflict.');
+  } finally { store.close(); }
+});
+
+test('supervisor run contract accepts every supported specialist and paused task state', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Role contracts'), parent = store.createTask(project.id, 'Coordinate');
+    store.createAgentAssignment(project.id, parent.id, { specialist: 'ui-ux', objective: 'Review UI', acceptance: 'Report findings' }, 'ui-role');
+    const run = store.createAgentSupervisorRun(project.id, parent.id, 'ui-run').run;
+    assert.equal(Value.Check(agentSupervisorRunSchema, run), true);
+    assert.equal(Value.Check(agentSupervisorRunSchema, { ...run, children: run.children.map(child => ({ ...child, taskState: 'paused' })) }), true);
+  } finally { store.close(); }
 });
 
 test('synthesis conflicts and report provenance stay scoped to the selected supervisor run', () => {

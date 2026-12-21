@@ -47,6 +47,9 @@ export const projectArtifactOpenApiPaths = {
     responses: { 200: response('Bounded revision metadata, newest first', projectArtifactVersionsResponseSchema), ...errors } } },
   [`${base}/{artifactId}/versions/{version}`]: { parameters: [...params, artifact, version], get: { operationId: 'getProjectArtifactVersion',
     responses: { 200: response('Immutable artifact revision', projectArtifactVersionResponseSchema), ...errors } } },
+  [`${base}/{artifactId}/versions/{version}/export.md`]: { parameters: [...params, artifact, version], get: {
+    operationId: 'exportProjectArtifactVersionMarkdown', description: 'Downloads the exact immutable Markdown revision in the authenticated project.',
+    responses: { 200: { description: 'Markdown revision attachment', content: { 'text/markdown': { schema: { type: 'string', format: 'binary' } } } }, ...errors } } },
   [`${base}/{artifactId}/download`]: { parameters: [...params, artifact], get: { operationId: 'downloadProjectArtifact',
     description: 'Downloads the current Markdown content as an attachment with a server-generated filename.',
     responses: { 200: { description: 'Markdown attachment', content: { 'text/markdown': { schema: { type: 'string', format: 'binary' } } } }, ...errors } } }

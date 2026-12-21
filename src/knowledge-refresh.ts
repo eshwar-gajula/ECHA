@@ -163,8 +163,10 @@ export class KnowledgeRefresh {
         })) {
           this.store.syncKnowledgeDocuments(root.projectId, current.path, documents, root.generation, root.approvalId);
         }
-        if (watch.state === 'retrying') this.store.recordKnowledgeRefreshActivity(root.projectId, 'recovered');
+        const previousState = watch.state, firstScan = watch.lastSuccessfulScan === null;
         watch.failures = 0; watch.state = 'ready'; watch.lastSuccessfulScan = this.now(); watch.nextAttempt = this.now() + this.interval;
+        if (previousState === 'retrying') this.store.recordKnowledgeRefreshActivity(root.projectId, 'recovered');
+        else if (firstScan) this.store.recordKnowledgeRefreshActivity(root.projectId, 'ready');
       } catch {
         if (this.stop.signal.aborted) return;
         if (scan.signal.aborted) continue;

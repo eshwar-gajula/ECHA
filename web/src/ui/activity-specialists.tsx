@@ -6,7 +6,7 @@ import { activityEventDescription, activityEventLabel, activityEventTaskId } fro
 const pageSize = 12;
 const openStates = new Set(['queued', 'running', 'waiting', 'verifying', 'recovering', 'blocked', 'paused']);
 const labels: Record<AgentRunActivity['state'], string> = {
-  queued: 'Queued', running: 'Working', waiting: 'Waiting', verifying: 'Needs review', completed: 'Completed',
+  queued: 'Queued', paused: 'Paused', running: 'Working', waiting: 'Waiting', verifying: 'Needs review', completed: 'Completed',
   failed: 'Failed', blocked: 'Blocked', cancelled: 'Cancelled', recovering: 'Resuming'
 };
 function specialistLabel(role: AgentRunActivity['specialist']): string {

@@ -11,6 +11,7 @@ The normative product requirements are in `ECHA.md`, `DELIVERABLE.md`, `PROMPT.m
 - Do not claim a requirement passes on mocked tests alone. Record live, mocked and unavailable evidence distinctly.
 - Implement a vertical slice across storage, API, UI and real runtime where possible. Run root and web typecheck/build/tests, targeted integration checks and production dependency audit for changed code.
 - After each meaningful work unit, update traceability, progress, blockers, test results, phase state and exact next action, then create a coherent local Git checkpoint for verified work.
+- For a clean detached verification worktree with installed dependencies and matching native binaries, run `node scripts/verify-checkpoint.mjs <worktree>`. It invokes installed tools directly and writes revision-bound logs under the invoking checkout's ignored `.data` directory. Never run `pnpm install` or `pnpm` scripts inside a worktree whose `node_modules` is linked to another checkout.
 
 ## Continuation protocol
 

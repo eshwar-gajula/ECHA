@@ -137,7 +137,7 @@ export type ChatCitationEnvelope = { citations: MessageCitation[]; citationRecei
 export type StreamChatResult = { content: string; citations: MessageCitation[]; citationReceipt: CitationReceipt; modelProvenance?: ModelProvenance; runId?: string };
 export type RecoverableChatRun = { id: string; state: 'running' | 'complete' | 'failed' | 'cancelled' | 'expired' };
 export type TaskState = 'queued' | 'paused' | 'running' | 'waiting' | 'verifying' | 'completed' | 'failed' | 'blocked' | 'cancelled' | 'recovering';
-export type AgentSupervisorTaskState = Exclude<TaskState, 'paused'>;
+export type AgentSupervisorTaskState = TaskState;
 export type Task = { id: string; projectId: string; objective: string; state: TaskState; revision: number; evidence: string | null; createdAt: string; updatedAt: string; conversationId?: string; sourceMessageId?: string;
   requiresInheritedWorkspace?: true;
   reviewMode?: 'workspace-evidence' | 'personal-agent-report' | 'specialist-assignment' | 'managed-review';
@@ -1199,12 +1199,56 @@ export function createApi(token: string) {
       }
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
       const disposition = response.headers.get('content-disposition') ?? '';
-      const fileName = /^attachment; filename="(echa-response-[0-9a-f]{8}\.md)"$/u.exec(disposition)?.[1];
+      const fileName = /^attachment; filename="(echa-(?:response|chart|diagram)-[0-9a-f]{8}\.md)"$/u.exec(disposition)?.[1];
       const blob = await response.blob();
       if (mediaType !== 'text/markdown' || !fileName || blob.size < 1 || blob.size > MAX_PROJECT_ARTIFACT_BYTES) {
         throw new ApiError(502, 'PROJECT_ARTIFACT_DOWNLOAD_INVALID');
       }
       return { blob, fileName };
+    },
+    downloadProjectArtifactMarkdown: async (projectId: string, artifactId: string, version: number, signal?: AbortSignal) => {
+      if (!Number.isSafeInteger(version) || version < 1 || version > 1_000_000) {
+        throw new ApiError(400, 'PROJECT_ARTIFACT_VERSION_INVALID');
+      }
+      const idPrefix = artifactId.slice(0, 8);
+      if (!/^[a-f0-9]{8}$/u.test(idPrefix)) throw new ApiError(400, 'PROJECT_ARTIFACT_ID_INVALID');
+      const response = await fetch(`/v1/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}/export.md`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', ...(signal ? { signal } : {})
+      });
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        const code = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+          ? body.error : `HTTP_${response.status}`;
+        throw new ApiError(response.status, code);
+      }
+      const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+      const disposition = response.headers.get('content-disposition') ?? '';
+      const match = /^attachment; filename="(echa-(?:response|chart|diagram)-([0-9a-f]{8})-v([1-9][0-9]{0,6})\.md)"$/u.exec(disposition);
+      const lengthHeader = response.headers.get('content-length');
+      const length = lengthHeader && /^[1-9][0-9]*$/u.test(lengthHeader) ? Number(lengthHeader) : NaN;
+      if (mediaType !== 'text/markdown' || !match || match[2] !== idPrefix || match[3] !== String(version) ||
+          !Number.isSafeInteger(length) || length < 1 || length > MAX_PROJECT_ARTIFACT_BYTES || !response.body) {
+        throw new ApiError(502, 'PROJECT_ARTIFACT_DOWNLOAD_INVALID');
+      }
+      const reader = response.body.getReader(), chunks: ArrayBuffer[] = [];
+      let received = 0;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          received += value.byteLength;
+          if (received > length) {
+            void reader.cancel().catch(() => undefined);
+            throw new ApiError(502, 'PROJECT_ARTIFACT_DOWNLOAD_INVALID');
+          }
+          const chunk = new Uint8Array(value.byteLength); chunk.set(value); chunks.push(chunk.buffer);
+        }
+      } catch (problem) {
+        if (problem instanceof ApiError || signal?.aborted) throw problem;
+        throw new ApiError(502, 'PROJECT_ARTIFACT_DOWNLOAD_INVALID');
+      } finally { reader.releaseLock(); }
+      if (received !== length) throw new ApiError(502, 'PROJECT_ARTIFACT_DOWNLOAD_INVALID');
+      return { blob: new Blob(chunks, { type: 'text/markdown' }), fileName: match[1]! };
     },
     downloadProjectArtifactPdf: async (projectId: string, artifactId: string, version: number, signal?: AbortSignal) => {
       if (!Number.isSafeInteger(version) || version < 1 || version > 1_000_000) {

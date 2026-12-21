@@ -29,7 +29,8 @@ test('knowledge refresh activity explains state changes without displaying paths
     ['disabled', 'Background knowledge scan disabled', /turned off/u],
     ['root-revoked', 'Background knowledge access revoked', /Review the folder/u],
     ['retrying', 'Background knowledge scan delayed', /retry/u],
-    ['recovered', 'Background knowledge scan recovered', /successfully/u]
+    ['recovered', 'Background knowledge scan recovered', /successfully/u],
+    ['ready', 'Background knowledge scan ready', /first local knowledge scan completed/u]
   ] as const;
   for (const [state, label, description] of cases) {
     const item = event(`knowledge.refresh-${state}`, { path: 'PRIVATE_PATH', error: 'PRIVATE_ERROR' });

@@ -1,4 +1,5 @@
 import { Type, type Static } from 'typebox';
+import { agentAssignmentRoleSchema } from './agent-assignments.js';
 
 export const MAX_AGENT_SUPERVISOR_CONCURRENCY = 2;
 export const MAX_AGENT_SUPERVISOR_CHILDREN = 8;
@@ -17,12 +18,9 @@ export const agentSupervisorRunChildSchema = Type.Object({
   assignmentId: Type.String({ minLength: 1, maxLength: 64 }),
   childTaskId: Type.String({ minLength: 1, maxLength: 64 }),
   planRevision: Type.Integer({ minimum: 1 }),
-  specialist: Type.Union([
-    Type.Literal('research'), Type.Literal('coding'), Type.Literal('document'), Type.Literal('security'),
-    Type.Literal('automation'), Type.Literal('testing'), Type.Literal('review')
-  ]),
+  specialist: agentAssignmentRoleSchema,
   taskState: Type.Union([
-    Type.Literal('queued'), Type.Literal('running'), Type.Literal('waiting'), Type.Literal('verifying'),
+    Type.Literal('queued'), Type.Literal('paused'), Type.Literal('running'), Type.Literal('waiting'), Type.Literal('verifying'),
     Type.Literal('completed'), Type.Literal('failed'), Type.Literal('blocked'), Type.Literal('cancelled'), Type.Literal('recovering')
   ]),
   ordinal: Type.Integer({ minimum: 0, maximum: MAX_AGENT_SUPERVISOR_CHILDREN - 1 })

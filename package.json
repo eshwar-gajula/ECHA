@@ -20,6 +20,7 @@
     "check:inventory": "node scripts/check-subsystem-inventory.mjs",
     "check:staged-secrets": "tsx scripts/check-staged-secrets.ts",
     "check:release": "node scripts/check-acceptance.mjs --release",
+    "verify:checkpoint": "node scripts/verify-checkpoint.mjs",
     "test:phase": "node scripts/test-phase.mjs",
     "probe:browser-accessibility": "tsx scripts/probe-browser-accessibility.ts",
     "probe:engineering": "tsx scripts/probe-local-engineering.ts --run-local-engineering",

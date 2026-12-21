@@ -92,7 +92,8 @@ export function activityEventDescription(event: ActivityEvent, tasks: readonly A
     'knowledge.refresh-disabled': 'Background scanning was turned off for this project',
     'knowledge.refresh-root-revoked': 'The approved folder changed or became unavailable. Review the folder before enabling scanning again.',
     'knowledge.refresh-retrying': 'The local knowledge scan could not finish. ECHA will retry with a delay.',
-    'knowledge.refresh-recovered': 'The local knowledge scan resumed successfully'
+    'knowledge.refresh-recovered': 'The local knowledge scan resumed successfully',
+    'knowledge.refresh-ready': 'The first local knowledge scan completed successfully'
   };
   if (Object.hasOwn(knowledgeRefresh, event.type)) return knowledgeRefresh[event.type] ?? null;
   if (event.type === 'mcp.progress') {
@@ -390,7 +391,7 @@ export function activityEventLabel(type: string, eventPayload?: unknown): string
     'knowledge.synced': 'Project knowledge synchronized', 'knowledge.cleared': 'Project knowledge cleared',
     'knowledge.refresh-enabled': 'Background knowledge scan enabled', 'knowledge.refresh-disabled': 'Background knowledge scan disabled',
     'knowledge.refresh-root-revoked': 'Background knowledge access revoked', 'knowledge.refresh-retrying': 'Background knowledge scan delayed',
-    'knowledge.refresh-recovered': 'Background knowledge scan recovered',
+    'knowledge.refresh-recovered': 'Background knowledge scan recovered', 'knowledge.refresh-ready': 'Background knowledge scan ready',
     'memory.corrected': 'Memory corrected', 'memory.superseded': 'Memory replaced', 'memory.expired': 'Memory expired',
     'memory.settings-changed': 'Memory settings updated', 'memory.capture-queued': 'Memory capture queued',
     'memory.capture-processing': 'Memory capture started', 'memory.capture-finished': 'Memory capture finished',
