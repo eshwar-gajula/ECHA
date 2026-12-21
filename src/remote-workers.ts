@@ -3,6 +3,7 @@ import type { Store } from './storage.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import { redactSecrets } from './secret-redaction.js';
 import { isRemoteCapability, parseRemoteNumbers, validRemoteNumericResult, type RemoteCapability } from './remote-numeric-stats.js';
+import { forgottenRemoteKey, isForgottenRemoteKey } from './remote-job-forgetting.js';
 
 const LEASE_MS = 30_000;
 const CLAIM_NONCE_MS = 120_000;
@@ -147,6 +148,8 @@ export class RemoteWorkers {
         containsLikelySecretContent(key) || redactSecrets(key) !== key) throw new Error('INVALID_REMOTE_JOB');
     return this.transaction(() => {
       this.requireCloud(projectId);
+      if (this.store.db.prepare('SELECT 1 FROM remote_jobs WHERE project_id=? AND request_key=?')
+        .get(projectId, forgottenRemoteKey(projectId, key))) throw new Error('REMOTE_JOB_CONFLICT');
       const prior = this.store.db.prepare('SELECT * FROM remote_jobs WHERE project_id=? AND request_key=?').get(projectId, key) as JobRow | undefined;
       if (prior) {
         if (prior.input !== input || prior.work_type !== capability) throw new Error('REMOTE_JOB_CONFLICT');
@@ -206,14 +209,14 @@ export class RemoteWorkers {
 
   private jobRows(projectId: string, condition: string, parameters: string[], limit: number) {
     const rows = this.store.db.prepare(`SELECT j.id,j.state,j.input,j.work_type AS capability,j.required_capacity AS requiredCapacity,j.worker_id AS workerId,
-      j.result,j.created_at AS createdAt,j.updated_at AS updatedAt,r.decision,r.retry_job_id AS retryJobId,r.reviewed_at AS reviewedAt
+      j.result,j.request_key AS requestKey,j.created_at AS createdAt,j.updated_at AS updatedAt,r.decision,r.retry_job_id AS retryJobId,r.reviewed_at AS reviewedAt
       FROM remote_jobs j LEFT JOIN remote_job_reviews r ON r.project_id=j.project_id AND r.job_id=j.id
       WHERE j.project_id=?${condition} ORDER BY j.created_at DESC,j.id DESC LIMIT ?`).all(projectId, ...parameters, limit) as Array<{
         id: string; state: string; input: string; requiredCapacity: number; workerId: string | null; result: string | null;
-        createdAt: string; updatedAt: string; decision: 'cancel' | 'retry' | null; retryJobId: string | null; reviewedAt: string | null;
+        requestKey: string; createdAt: string; updatedAt: string; decision: 'cancel' | 'retry' | null; retryJobId: string | null; reviewedAt: string | null;
       }>;
-    return rows.map(({ decision, retryJobId, reviewedAt, ...job }) => ({
-      ...job, input: safeJobText(job.input) ? job.input : '[Restricted content]',
+    return rows.map(({ decision, retryJobId, reviewedAt, requestKey, ...job }) => ({
+      ...job, forgotten: isForgottenRemoteKey(requestKey), input: safeJobText(job.input) ? job.input : '[Restricted content]',
       result: job.result === null || safeJobText(job.result) ? job.result : '[Restricted content]',
       review: decision && reviewedAt ? { jobId: job.id, decision, retryJobId, reviewedAt } as RemoteJobReview : null
     }));

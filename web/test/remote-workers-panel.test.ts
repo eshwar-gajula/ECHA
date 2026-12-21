@@ -60,3 +60,19 @@ test('remote job pages encode state and exclusive cursor with cancellation and a
     assert.equal(new Headers(calls[0]!.options.headers).get('authorization'), 'Bearer fixture');
   } finally { globalThis.fetch = original; }
 });
+
+test('forgetting sends the exact job confirmation through the authenticated project route', async () => {
+  const original = globalThis.fetch;
+  let path = '', options: RequestInit = {};
+  globalThis.fetch = async (input, init = {}) => {
+    path = String(input); options = init;
+    return Response.json({ jobId: 'job', forgotten: true });
+  };
+  try {
+    assert.deepEqual(await createApi('fixture').forgetRemoteJob('a/b', 'job'), { jobId: 'job', forgotten: true });
+    assert.equal(path, '/v1/projects/a%2Fb/remote-jobs/job/forget');
+    assert.equal(options.method, 'POST');
+    assert.equal(new Headers(options.headers).get('authorization'), 'Bearer fixture');
+    assert.deepEqual(JSON.parse(String(options.body)), { confirmId: 'job' });
+  } finally { globalThis.fetch = original; }
+});

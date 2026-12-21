@@ -19,12 +19,12 @@ test('final research documents preserve sources and receipt while enforcing scop
     const source = sources.save(project.id, { url: 'https://example.org/transit', title: 'Transit source', text: quote,
       sha256: sha(quote), fetchedAt: new Date().toISOString(), modifiedAt: null, publishedAt: null, excerpts: [quote] }, 0);
     const entries = [{ claim: quote, quote, citation: { sourceId: source.sourceId, sha256: source.sha256, startLine: 1, endLine: 1 } }];
-    const draft = await reports.create(project.id, 'Transit', entries);
+    const draft = await reports.create(project.id, 'Transit [2024]', entries);
     const route = (projectId: string, revision: number, format = 'pdf') => `/v1/projects/${projectId}/research/reports/${draft.id}/export/${format}?revision=${revision}`;
     assert.equal((await api.request(route(project.id, 1))).status, 401);
     assert.equal((await api.request(route(project.id, 1), { headers })).status, 409);
     const reviewed = entries.map((entry, index) => ({ ...entry, review: { key: draft.report.entries[index]!.reviewKey, decision: 'accept' as const } }));
-    await reports.update(project.id, draft.id, 1, 'Transit', reviewed);
+    await reports.update(project.id, draft.id, 1, 'Transit [2024]', reviewed);
     const final = await reports.finalize(project.id, draft.id, 2);
     assert.equal((await api.request(route(other.id, 3), { headers })).status, 404);
     assert.equal((await api.request(route(project.id, 2), { headers })).status, 409);
@@ -48,6 +48,7 @@ test('final research documents preserve sources and receipt while enforcing scop
       } else {
         text = (await parseDocument({ name: `report.${format}`, bytes })).chunks.map(chunk => chunk.text).join('\n');
       }
+      assert.match(text, /Transit \[2024\]/u); assert.match(text, /Report revision 3/u); assert.ok(text.includes(final.id));
       assert.match(text, /The station opened in 2024/u); assert.match(text, /example\.org\/transit/u);
       assert.match(text, new RegExp(final.receiptSha256!, 'u'));
     }

@@ -28,7 +28,7 @@ export type ProjectInstructions = { instructions: string; revision: number; upda
 export type ProjectPrivacyPolicy = { privacy: Privacy; revision: number; updatedAt: string | null };
 export type RemoteJobReview = { jobId: string; decision: 'cancel' | 'retry'; retryJobId: string | null; reviewedAt: string };
 export type RemoteCapability = 'text-summary' | 'numeric-stats';
-export type RemoteJob = { id: string; state: string; input: string; capability: RemoteCapability; requiredCapacity: number; result: string | null; review: RemoteJobReview | null };
+export type RemoteJob = { id: string; state: string; input: string; capability: RemoteCapability; requiredCapacity: number; result: string | null; forgotten: boolean; review: RemoteJobReview | null };
 export type RemoteJobState = 'queued' | 'leased' | 'review' | 'completed' | 'cancelled';
 export type MemoryType = 'note' | 'preference' | 'project' | 'decision' | 'fact';
 export type MemoryItem = { id: string; projectId: string; content: string; source: string; memoryType: MemoryType; confidence: number; sourceMessageId: string | null; supersedesId: string | null; expiresAt: string | null; createdAt: string; updatedAt: string; revision: number; correctedAt: string | null };
@@ -855,6 +855,8 @@ export function createApi(token: string) {
       request<{ id: string; state: string }>(`/v1/projects/${encodeURIComponent(projectId)}/remote-jobs`, { method: 'POST', body: JSON.stringify({ input, key, capability }) }),
     cancelRemoteJob: (projectId: string, jobId: string) =>
       request<{ jobId: string; state: 'cancelled' | 'review'; cancelledAt: string }>(`/v1/projects/${encodeURIComponent(projectId)}/remote-jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+    forgetRemoteJob: (projectId: string, jobId: string) =>
+      request<{ jobId: string; forgotten: true }>(`/v1/projects/${encodeURIComponent(projectId)}/remote-jobs/${encodeURIComponent(jobId)}/forget`, { method: 'POST', body: JSON.stringify({ confirmId: jobId }) }),
     retryReviewedRemoteJob: (projectId: string, jobId: string) =>
       request<{ id: string; state: 'queued'; review: RemoteJobReview }>(`/v1/projects/${encodeURIComponent(projectId)}/remote-jobs/${encodeURIComponent(jobId)}/retry-reviewed`, { method: 'POST' }),
     cancelReviewedRemoteJob: (projectId: string, jobId: string) =>

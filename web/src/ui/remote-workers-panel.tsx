@@ -34,6 +34,7 @@ export function RemoteWorkersPanel({ client, projectId }: { client: ReturnType<t
   const [jobCapability, setJobCapability] = useState<RemoteCapability>('text-summary');
   const [credential, setCredential] = useState<string | null>(null), [notice, setNotice] = useState('');
   const [review, setReview] = useState<{ id: string; decision: 'retry' | 'cancel' } | null>(null);
+  const [forgetId, setForgetId] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   const [enqueueAttempts] = useState(() => {
     let storage: Storage | undefined;
@@ -55,8 +56,9 @@ export function RemoteWorkersPanel({ client, projectId }: { client: ReturnType<t
   },
   onSuccess: () => { enqueueAttempts.confirmed(projectId); if (!alive.current) return; setInput(''); setJobState('queued'); setNotice('Remote job queued.'); refresh(); },
     onError: () => { if (alive.current) { setNotice('Queueing could not be confirmed. Retry the unchanged text to recover the same job.'); refresh(); } } });
-  const action = useMutation({ mutationFn: async ({ id, kind }: { id: string; kind: 'revoke' | 'cancel' | 'retry' | 'cancel-reviewed' }) => {
+  const action = useMutation({ mutationFn: async ({ id, kind }: { id: string; kind: 'revoke' | 'cancel' | 'retry' | 'cancel-reviewed' | 'forget' }) => {
     if (kind === 'revoke') { await client.revokeRemoteWorker(projectId, id); return 'Worker revoked.'; }
+    if (kind === 'forget') { await client.forgetRemoteJob(projectId, id); return 'Remote job text forgotten. Related retry jobs remain separate.'; }
     if (kind === 'cancel') { const receipt = await client.cancelRemoteJob(projectId, id); return { state: receipt.state, message: receipt.state === 'review'
       ? 'Cancellation recorded. Previously leased work requires review.' : 'Queued job cancelled.' }; }
     if (kind === 'cancel-reviewed') return { state: 'cancelled' as const, message: remoteReviewDescription(await client.cancelReviewedRemoteJob(projectId, id)) };
@@ -66,8 +68,8 @@ export function RemoteWorkersPanel({ client, projectId }: { client: ReturnType<t
     onMutate: () => { setActionError(''); setNotice(''); },
     onSuccess: result => { if (alive.current) { setNotice(typeof result === 'string' ? result : result.message);
       if (typeof result !== 'string') setJobState(result.state);
-      setReview(null); refresh(); } },
-    onError: problem => { if (alive.current) { setActionError(remoteWorkerActionError(problem)); setReview(null); refresh(); } } });
+      setReview(null); setForgetId(null); refresh(); } },
+    onError: problem => { if (alive.current) { setActionError(remoteWorkerActionError(problem)); setReview(null); setForgetId(null); refresh(); } } });
   return <section className="developer-integrated-panel" aria-labelledby="remote-workers-title">
     <p className="developer-eyebrow">REMOTE EXECUTION</p><h2 id="remote-workers-title">Remote workers</h2>
     <p>Workers can process explicitly queued text summaries. They cannot access project files or tools. Use an HTTPS endpoint for a remote host.</p>
@@ -107,7 +109,7 @@ export function RemoteWorkersPanel({ client, projectId }: { client: ReturnType<t
       {!worker.revokedAt && <button type="button" disabled={action.isPending} onClick={() => action.mutate({ id: worker.id, kind: 'revoke' })}>Revoke</button>}</li>)}</ul>
     <h3>Remote jobs</h3>
     <label htmlFor="remote-job-state">Job status</label>{' '}
-    <select id="remote-job-state" value={jobState} onChange={event => { setReview(null); setJobState(event.target.value as typeof jobState); }}>
+    <select id="remote-job-state" value={jobState} onChange={event => { setReview(null); setForgetId(null); setJobState(event.target.value as typeof jobState); }}>
       <option value="review">Needs review</option><option value="queued">Queued</option><option value="leased">Leased</option>
       <option value="completed">Completed</option><option value="cancelled">Cancelled</option>
     </select>
@@ -116,6 +118,11 @@ export function RemoteWorkersPanel({ client, projectId }: { client: ReturnType<t
     {jobs.data && jobs.data.pages.every(page => page.jobs.length === 0) && <p>No jobs with this status.</p>}
     <ul>{jobs.data?.pages.flatMap(page => page.jobs).map(job => <li key={job.id}><strong>{job.state}</strong> · {job.capability} · {job.id} · {job.requiredCapacity} characters{job.result && <p>{job.result}</p>}
       {job.review && <p>{remoteReviewDescription(job.review)}</p>}
+      {['completed', 'cancelled'].includes(job.state) && (job.forgotten ? <p>Job text forgotten.</p> : forgetId === job.id ?
+        <div role="group" aria-label="Confirm forgetting remote job"><p>Remove this job’s input and result? Related retry jobs remain separate.</p>
+          <button type="button" disabled={action.isPending} onClick={() => action.mutate({ id: job.id, kind: 'forget' })}>Confirm forget</button>{' '}
+          <button type="button" disabled={action.isPending} onClick={() => setForgetId(null)}>Back</button></div> :
+        <button type="button" disabled={action.isPending} onClick={() => setForgetId(job.id)}>Forget job text</button>)}
       {job.state === 'review' && <><p>The previous lease ended without a confirmed result. The worker may have processed the text. Review the input before deciding.</p><pre className="patch-preview">{job.input}</pre>
         {review?.id === job.id ? <div role="group" aria-label="Confirm recovery decision">
           <p>{review.decision === 'retry' ? 'Queue a new job with the same text?' : 'Cancel this uncertain job without retrying?'}</p>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { ApiError } from '../src/api';
 import { downloadResearchReportDocument } from '../src/lib/research-report-export';
 
 test('research document download checks scoped name, format, byte count and digest', async () => {
@@ -58,7 +59,8 @@ test('oversized research download rejects without waiting for stream cancellatio
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Cancellation stalled')), 1000); });
-    await assert.rejects(Promise.race([downloadResearchReportDocument('token', 'project', id, 1, 'pdf'), timeout]), /RESEARCH_EXPORT_INVALID/u);
+    await assert.rejects(Promise.race([downloadResearchReportDocument('token', 'project', id, 1, 'pdf'), timeout]),
+      (error: unknown) => error instanceof ApiError && error.status === 502 && error.code === 'RESEARCH_EXPORT_INVALID');
     assert.equal(cancelled, true);
   } finally { if (timer) clearTimeout(timer); globalThis.fetch = original; }
 });

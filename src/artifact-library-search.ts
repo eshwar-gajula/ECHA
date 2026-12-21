@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Type } from 'typebox';
 import type { ProjectArtifactListItem } from './artifacts.js';
 import { projectArtifactMetadataSchema } from './artifacts.js';
+import { visibleArtifactSource } from './artifact-source-lifecycle.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const digest = (project: string, query: string) => createHash('sha256').update(JSON.stringify([project, query])).digest('hex');
@@ -33,7 +34,7 @@ export function searchArtifactLibrary(db: DatabaseSync, projectId: string, query
   }
   const rows = db.prepare(`SELECT id,project_id AS projectId,conversation_id AS conversationId,source_message_id AS sourceMessageId,
     name,format,media_type AS mediaType,byte_length AS byteLength,sha256,current_version AS version,created_at AS createdAt,
-    updated_at AS updatedAt FROM project_artifacts WHERE project_id=?
+    updated_at AS updatedAt FROM project_artifacts WHERE project_id=? AND ${visibleArtifactSource('project_artifacts')}
     AND (?='' OR instr(lower(name),lower(?))>0 OR instr(lower(CAST(content AS TEXT)),lower(?))>0)
     AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC,id DESC LIMIT 51`)
     .all(projectId, query, query, query, after?.[0] ?? null, after?.[0] ?? null, after?.[0] ?? null, after?.[1] ?? null) as ProjectArtifactListItem[];

@@ -12,6 +12,7 @@ export const remoteWorkerRegisterSchema = Type.Object({ name: Type.String({ minL
   ttlSeconds: Type.Integer({ minimum: 60, maximum: 86_400 }), capacity: Type.Optional(capacity), capability: Type.Optional(capability) }, strict);
 export const remoteJobInputSchema = Type.Object({ input: content, capability: Type.Optional(capability), key: Type.String({ minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9._:-]+$' }) }, strict);
 export const remoteLeaseInputSchema = Type.Object({ lease: token }, strict);
+export const remoteForgetInputSchema = Type.Object({ confirmId: Type.String({ format: 'uuid' }) }, strict);
 export const remoteClaimInputSchema = Type.Object({ nonce: Type.String({ pattern: '^\\d{13}\\.[A-Za-z0-9_-]{43}$' }) }, strict);
 export const remoteCompleteInputSchema = Type.Object({ lease: token, result: content }, strict);
 const worker = Type.Object({ id: text, name: text, capability, capacity, expiresAt: text, revokedAt: nullable, lastSeenAt: nullable }, strict);
@@ -19,7 +20,7 @@ const registration = Type.Object({ id: text, name: text, token, expiresAt: text,
 const review = Type.Object({ jobId: text, decision: Type.Union([Type.Literal('cancel'), Type.Literal('retry')]), retryJobId: nullable, reviewedAt: text }, strict);
 const jobState = Type.Object({ id: text, state }, strict);
 const job = Type.Object({ id: text, state, input: content, capability, requiredCapacity: Type.Integer({ minimum: 1, maximum: 20_000 }),
-  workerId: nullable, result: nullable, createdAt: text, updatedAt: text, review: Type.Union([review, Type.Null()]) }, strict);
+  workerId: nullable, result: nullable, forgotten: Type.Boolean(), createdAt: text, updatedAt: text, review: Type.Union([review, Type.Null()]) }, strict);
 const claimed = Type.Object({ id: text, input: content, capability, lease: token, expiresAt: text }, strict);
 const err = Type.Object({ error: text }, strict);
 const response = (description: string, schema: object) => ({ description, content: { 'application/json': { schema } } });
@@ -49,6 +50,9 @@ export const remoteWorkerOpenApiPaths = {
   '/v1/projects/{projectId}/remote-jobs/{jobId}/cancel': { parameters: [...project, param('jobId')], post: {
     operationId: 'cancelRemoteJob', description: 'Returns the durable cancellation receipt on an exact project and job retry. Leased work requires review.',
     responses: { 200: response('Cancellation receipt', Type.Object({ jobId: text, state: Type.Union([Type.Literal('cancelled'), Type.Literal('review')]), cancelledAt: text }, strict)), ...errors } } },
+  '/v1/projects/{projectId}/remote-jobs/{jobId}/forget': { parameters: [...project, param('jobId')], post: {
+    operationId: 'forgetRemoteJob', description: 'Removes text from one completed or cancelled job after explicit confirmation. Retry jobs remain separate.',
+    requestBody: body(remoteForgetInputSchema), responses: { 200: response('Forgotten job', Type.Object({ jobId: text, forgotten: Type.Literal(true) }, strict)), ...errors } } },
   '/v1/projects/{projectId}/remote-jobs/{jobId}/retry-reviewed': { parameters: [...project, param('jobId')], post: {
     operationId: 'retryReviewedRemoteJob', responses: { 200: response('Reviewed retry and new job', Type.Object({ id: text, state: Type.Literal('queued'), review }, strict)), ...errors } } },
   '/v1/projects/{projectId}/remote-jobs/{jobId}/cancel-reviewed': { parameters: [...project, param('jobId')], post: {

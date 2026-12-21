@@ -130,7 +130,8 @@ import { captureWorkspaceSnapshot } from './workspace-snapshot.js';
 import { workspaceDisplayName, workspaceGitContext } from './workspace-git-context.js';
 import { describeLocalExecutionHost } from './execution-host.js';
 import { parseRemoteJobPageQuery, RemoteWorkers } from './remote-workers.js';
-import { remoteClaimInputSchema, remoteWorkerRegisterSchema, remoteJobInputSchema } from './remote-worker-contracts.js';
+import { forgetRemoteJob } from './remote-job-forgetting.js';
+import { remoteClaimInputSchema, remoteWorkerRegisterSchema, remoteJobInputSchema, remoteForgetInputSchema } from './remote-worker-contracts.js';
 import { Type } from 'typebox';
 import { lintEvidence, testEvidence, validationEvidence } from './workspace-evidence.js';
 import { readWorkspaceGitDiff } from './workspace-git-diff.js';
@@ -1100,6 +1101,19 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   app.post('/v1/projects/:projectId/remote-jobs/:jobId/cancel', c => {
     try { return c.json(remoteWorkers.cancel(c.req.param('projectId'), c.req.param('jobId'))); }
     catch (error) { const failure = workerFailure(error); return c.json({ error: failure.error }, failure.status); }
+  });
+  app.post('/v1/projects/:projectId/remote-jobs/:jobId/forget', async c => {
+    c.header('cache-control', 'no-store');
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!Value.Check(remoteForgetInputSchema, body)) return c.json({ error: 'INVALID_REMOTE_JOB_CONFIRMATION' }, 400);
+    try { return c.json(forgetRemoteJob(store, c.req.param('projectId'), c.req.param('jobId'), body.confirmId)); }
+    catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'INVALID_REMOTE_JOB_CONFIRMATION') return c.json({ error: code }, 400);
+      if (code === 'REMOTE_JOB_NOT_FOUND') return c.json({ error: code }, 404);
+      if (code === 'REMOTE_JOB_NOT_TERMINAL') return c.json({ error: code }, 409);
+      return c.json({ error: 'REMOTE_JOB_FORGET_FAILED' }, 500);
+    }
   });
   app.post('/v1/projects/:projectId/remote-jobs/:jobId/retry-reviewed', c => {
     try { return c.json(remoteWorkers.retryReviewed(c.req.param('projectId'), c.req.param('jobId'))); }

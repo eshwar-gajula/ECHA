@@ -15,10 +15,18 @@ export function compareHistoricalText(before: string, after: string) {
   if (before.length > 65536 || after.length > 65536) throw new Error('GIT_HISTORICAL_DIFF_TOO_LARGE');
   const split = (text: string) => text.match(/[^\n]*\n|[^\n]+$/gu) ?? [];
   const a = split(before), b = split(after);
-  if (a.length > 1000 || b.length > 1000) throw new Error('GIT_HISTORICAL_DIFF_TOO_LARGE');
-  const width = b.length + 1, table = new Uint16Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
-    table[i * width + j] = a[i] === b[j] ? 1 + table[(i + 1) * width + j + 1]! :
+  // Trim identical boundaries before allocating the LCS table. Large files
+  // with a small edit remain reviewable while the expensive region stays bounded.
+  let prefix = 0, suffix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+  while (suffix < a.length - prefix && suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  const aEnd = a.length - suffix, bEnd = b.length - suffix;
+  const aLength = aEnd - prefix, bLength = bEnd - prefix;
+  if (aLength > 1000 || bLength > 1000) throw new Error('GIT_HISTORICAL_DIFF_TOO_LARGE');
+  const width = bLength + 1, table = new Uint16Array((aLength + 1) * width);
+  for (let i = aLength - 1; i >= 0; i--) for (let j = bLength - 1; j >= 0; j--) {
+    table[i * width + j] = a[prefix + i] === b[prefix + j] ? 1 + table[(i + 1) * width + j + 1]! :
       Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
   }
   const lines: HistoricalDiffLine[] = [];
@@ -26,12 +34,15 @@ export function compareHistoricalText(before: string, after: string) {
   const add = (kind: HistoricalDiffLine['kind'], oldLine: number | null, newLine: number | null, raw: string) => {
     lines.push({ kind, oldLine, newLine, text: raw.replace(/\r?\n$/u, ''), ending: raw.endsWith('\r\n') ? 'crlf' : raw.endsWith('\n') ? 'lf' : 'none' });
   };
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) { add('context', i + 1, j + 1, a[i]!); i++; j++; }
-    else if (i < a.length && (j === b.length || table[(i + 1) * width + j]! >= table[i * width + j + 1]!)) {
-      add('removed', i + 1, null, a[i]!); i++;
-    } else { add('added', null, j + 1, b[j]!); j++; }
+  for (let index = 0; index < prefix; index++) add('context', index + 1, index + 1, a[index]!);
+  while (i < aLength || j < bLength) {
+    if (i < aLength && j < bLength && a[prefix + i] === b[prefix + j]) {
+      add('context', prefix + i + 1, prefix + j + 1, a[prefix + i]!); i++; j++;
+    } else if (i < aLength && (j === bLength || table[(i + 1) * width + j]! >= table[i * width + j + 1]!)) {
+      add('removed', prefix + i + 1, null, a[prefix + i]!); i++;
+    } else { add('added', null, prefix + j + 1, b[prefix + j]!); j++; }
   }
+  for (let offset = 0; offset < suffix; offset++) add('context', aEnd + offset + 1, bEnd + offset + 1, a[aEnd + offset]!);
   // A prefix alone can conceal every change in a long file. Preserve changed
   // lines first, then nearby context, and retain the original order. If the
   // changes alone exceed the limit, share space between additions and removals.

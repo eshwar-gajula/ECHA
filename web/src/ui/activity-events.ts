@@ -102,10 +102,10 @@ export function activityEventDescription(event: ActivityEvent, tasks: readonly A
     return typeof total === 'number' && Number.isFinite(total) && total >= progress && total <= 1e12
       ? `Connected tool progress ${progress} of ${total}` : `Connected tool progress ${progress}`;
   }
-  if (['remote.queued', 'remote.leased', 'remote.completed', 'remote.review', 'remote.cancelled', 'remote.worker-revoked'].includes(event.type)) {
+  if (['remote.queued', 'remote.leased', 'remote.completed', 'remote.review', 'remote.cancelled', 'remote.forgotten', 'remote.worker-revoked'].includes(event.type)) {
     return ({ 'remote.queued': 'A remote job was queued', 'remote.leased': 'A worker accepted a remote job',
       'remote.completed': 'A remote job completed', 'remote.review': 'A remote job needs review',
-      'remote.cancelled': 'A remote job was cancelled', 'remote.worker-revoked': 'Remote worker access was revoked' } as Record<string, string>)[event.type] ?? null;
+      'remote.cancelled': 'A remote job was cancelled', 'remote.forgotten': 'Remote job text was forgotten', 'remote.worker-revoked': 'Remote worker access was revoked' } as Record<string, string>)[event.type] ?? null;
   }
   if (event.type === 'workspace.cleanup-uncertain') {
     const name = payload.containerName;

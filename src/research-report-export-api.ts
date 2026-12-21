@@ -8,6 +8,11 @@ import { DurableResearchReports } from './durable-research-reports.js';
 import { durableResearchReportSchema } from './research-api-contracts.js';
 import type { Store } from './storage.js';
 
+// Titles are user input and must remain literal text in the generated document.
+function literalTitle(title: string): string {
+  return title.replace(/&/gu, '&amp;').replace(/[\\`*_{}\[\]()<>#+.!|~]/gu, '\\$&');
+}
+
 /** Export only an immutable, receipt-verified final report. No source is fetched. */
 export function createResearchReportExportApi(store: Store) {
   const app = new Hono(), reports = new DurableResearchReports(store);
@@ -40,7 +45,9 @@ export function createResearchReportExportApi(store: Store) {
       // Document renderers intentionally omit link destinations. Preserve the
       // verified source URLs as visible text in the exported source appendix.
       const appendix = before.report.sources.map((source, index) => `${index + 1}. \`${new URL(source.url).href.replace(/`/gu, '%60')}\``).join('\n');
-      const markdown = `${before.report.markdown}\n## Source URLs\n\n${appendix}\n\nReceipt SHA-256: \`${before.receiptSha256}\`\n`;
+      const body = before.report.markdown.replace(/^# Research report\n+/u, '');
+      const markdown = `# ${literalTitle(before.title)}\n\nReport revision ${before.revision} · ${before.id}\n\n${body}` +
+        `\n## Source URLs\n\n${appendix}\n\nReceipt SHA-256: \`${before.receiptSha256}\`\n`;
       const bytes = format === 'pdf' ? await renderMarkdownPdf(markdown, { signal })
         : format === 'docx' ? await renderMarkdownDocx(markdown, { signal }) : await renderMarkdownPptx(markdown, { signal });
       signal.throwIfAborted();

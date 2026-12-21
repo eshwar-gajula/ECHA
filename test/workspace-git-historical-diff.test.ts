@@ -23,6 +23,47 @@ test('bounded historical comparison preserves line numbers and newline changes',
   assert.throws(() => compareHistoricalText('x\n'.repeat(1001), ''), /GIT_HISTORICAL_DIFF_TOO_LARGE/u);
 });
 
+test('historical comparison retains changed lines in large mostly unchanged files', () => {
+  const prefix = Array.from({ length: 1200 }, (_, i) => `line ${i}\r\n`).join('');
+  const suffix = Array.from({ length: 1200 }, (_, i) => `tail ${i}\n`).join('');
+  const result = compareHistoricalText(prefix + 'old\r\n' + suffix, prefix + 'new\n' + suffix);
+  assert.equal(result.truncated, true);
+  assert.ok(result.lines.some(line => line.kind === 'removed' && line.oldLine === 1201 && line.text === 'old' && line.ending === 'crlf'));
+  assert.ok(result.lines.some(line => line.kind === 'added' && line.newLine === 1201 && line.text === 'new' && line.ending === 'lf'));
+  assert.ok(result.lines.some(line => line.kind === 'context' && line.oldLine === 1202 && line.newLine === 1202));
+  assert.ok(result.lines.length <= 500);
+  assert.throws(() => compareHistoricalText('old\n'.repeat(1001), 'new\n'.repeat(1001)), /GIT_HISTORICAL_DIFF_TOO_LARGE/u);
+  assert.equal(compareHistoricalText(prefix, prefix).lines.length, 500);
+});
+
+test('historical comparison handles insertion and deletion after long shared prefixes', () => {
+  const prefix = 'same\n'.repeat(1100), suffix = 'tail\n'.repeat(10);
+  const insertion = compareHistoricalText(prefix + suffix, prefix + 'insert\n' + suffix);
+  assert.ok(insertion.lines.some(line => line.kind === 'added' && line.newLine === 1101));
+  const deletion = compareHistoricalText(prefix + 'insert\n' + suffix, prefix + suffix);
+  assert.ok(deletion.lines.some(line => line.kind === 'removed' && line.oldLine === 1101));
+  assert.ok(deletion.lines.some(line => line.kind === 'context' && line.oldLine === 1102 && line.newLine === 1101));
+});
+
+test('real Git historical diff shows a late change in a large bounded blob', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'echa-historical-large-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, windowsHide: true, stdio: 'pipe' }).toString().trim();
+  try {
+    git('init', '-b', 'main'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+    const prefix = 'unchanged\n'.repeat(1500), suffix = 'tail\n'.repeat(100);
+    writeFileSync(join(directory, 'large.txt'), prefix + 'old\n' + suffix);
+    git('add', '.'); git('commit', '-m', 'Initial');
+    writeFileSync(join(directory, 'large.txt'), prefix + 'new\n' + suffix);
+    git('add', '.'); git('commit', '-m', 'Change'); const head = git('rev-parse', 'HEAD');
+    const identity = await captureWorkspaceDirectoryIdentity(directory); assert.ok(identity);
+    const diff = await readWorkspaceHistoricalDiff(identity, new AbortController().signal, head, head, 'large.txt');
+    assert.ok(Value.Check(gitHistoricalDiffResponse, diff)); assert.equal(diff.truncated, true);
+    assert.ok(diff.lines.some(line => line.kind === 'removed' && line.oldLine === 1501 && line.text === 'old'));
+    assert.ok(diff.lines.some(line => line.kind === 'added' && line.newLine === 1501 && line.text === 'new'));
+    assert.equal(git('status', '--porcelain'), '');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('real Git historical blobs are first-parent bound, private content is blocked and workspace untouched', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'echa-historical-diff-'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, windowsHide: true, stdio: 'pipe' }).toString().trim();
