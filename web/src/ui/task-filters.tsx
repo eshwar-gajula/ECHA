@@ -12,7 +12,7 @@ export function TaskFilters({ search, filter, onSearch, onFilter, onClear, sort,
   sort?: TaskSort; onSort?: (value: TaskSort) => void;
 }) {
   const searchRef = useRef<HTMLInputElement>(null);
-  const applied = filter !== 'all' || Boolean(search.trim());
+  const applied = filter !== 'all' || Boolean(search.trim()) || Boolean(sort && sort !== 'updated-desc');
   return <div className="tasks-toolbar">
     <label className="tasks-search" htmlFor="task-search"><Search aria-hidden="true" />
       <span className="sr-only">Search tasks</span><Input ref={searchRef} id="task-search" type="search" value={search}
@@ -33,6 +33,6 @@ export function TaskFilters({ search, filter, onSearch, onFilter, onClear, sort,
     {applied && <Button type="button" variant="outline" size="sm" onClick={() => {
       searchRef.current?.focus();
       onClear();
-    }}>Clear filters</Button>}
+    }}>Reset search, filters and sort</Button>}
   </div>;
 }

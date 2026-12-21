@@ -6,6 +6,7 @@ import { parseDocument } from './documents.js';
 import type { Privacy } from './models.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import { publicationEvidence, type PublicationEvidence } from './research-publication-evidence.js';
+import { researchHtmlTitle } from './research-html-title.js';
 
 const MAX_BYTES = 512_000;
 const MAX_TEXT = 200_000;
@@ -113,13 +114,6 @@ async function requestPinned({ url, address, signal, maxBytes }: PinnedResearchR
   });
 }
 
-function sourceTitle(html: string, fallback: string): string {
-  const title = /<title\b[^>]*>([\s\S]{0,512}?)<\/title\s*>/iu.exec(html)?.[1];
-  if (!title) return fallback;
-  return title.replace(/<[^>]*>/gu, ' ').replace(/&amp;/giu, '&').replace(/&lt;/giu, '<').replace(/&gt;/giu, '>')
-    .replace(/&quot;/giu, '"').replace(/&#39;/gu, "'").replace(/\s+/gu, ' ').trim().slice(0, 200) || fallback;
-}
-
 /** Fetch one explicitly approved project source. Caller owns persistence and citation binding. */
 export async function ingestRemoteResearchSource(projectId: string, rawUrl: string, consent: boolean,
   dependencies: RemoteResearchDependencies, callerSignal?: AbortSignal): Promise<RemoteResearchSource> {
@@ -180,11 +174,11 @@ export async function ingestRemoteResearchSource(projectId: string, rawUrl: stri
   if (!text || text.length > MAX_TEXT || containsLikelySecretContent(text)) return fail('RESEARCH_CONTENT_REJECTED');
   const date = response.lastModified ? Date.parse(response.lastModified) : NaN;
   const modifiedAt = Number.isFinite(date) && date <= Date.now() ? new Date(date).toISOString() : null;
-  const title = type === 'text/html' ? sourceTitle(raw, url.hostname) : url.hostname;
+  const title = type === 'text/html' ? researchHtmlTitle(raw, url.hostname) : url.hostname;
   if (containsLikelySecretContent(title)) return fail('RESEARCH_CONTENT_REJECTED');
   assertPrivacy(); signal.throwIfAborted();
   const publication = type === 'text/html' ? publicationEvidence(raw, Date.now(), url.toString()) : null;
-  return { url: url.toString(), title, fetchedAt: new Date().toISOString(), publishedAt: publication?.date ?? null,
+  return { url: url.toString(), title: title.slice(0, 200), fetchedAt: new Date().toISOString(), publishedAt: publication?.date ?? null,
     publicationBasis: publication?.basis ?? 'unknown', modifiedAt,
     sha256: createHash('sha256').update(text, 'utf8').digest('hex'), text, excerpts: excerpts.slice(0, 10) };
 }

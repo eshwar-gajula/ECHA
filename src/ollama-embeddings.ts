@@ -113,7 +113,7 @@ export class OllamaEmbeddings {
   }
 
   /** Verify the tag before and after embedding so a concurrent retag cannot mix index identities. */
-  async embed(input: readonly string[], signal?: AbortSignal): Promise<OllamaEmbeddingBatch> {
+  async embed(input: readonly string[], signal?: AbortSignal, beforeDispatch?: () => void): Promise<OllamaEmbeddingBatch> {
     if (!Array.isArray(input) || input.length < 1 || input.length > MAX_BATCH || input.some(text =>
       typeof text !== 'string' || !text.trim() || text.includes('\0') || Buffer.byteLength(text, 'utf8') > MAX_INPUT_BYTES) ||
       input.reduce((sum, text) => sum + Buffer.byteLength(text, 'utf8'), 0) > MAX_INPUT_BYTES) throw new Error('INVALID_OLLAMA_INPUT');
@@ -122,6 +122,10 @@ export class OllamaEmbeddings {
     if (!show || typeof show !== 'object' || ('remote_host' in show && show.remote_host) ||
         ('remote_model' in show && show.remote_model) || !('capabilities' in show) ||
         !Array.isArray(show.capabilities) || !show.capabilities.includes('embedding')) throw new Error('OLLAMA_REMOTE_MODEL_DENIED');
+    // Callers with mutable private sources may fence the actual request after
+    // the asynchronous identity and capability checks have completed.
+    signal?.throwIfAborted();
+    beforeDispatch?.();
     const value = await this.request('/api/embed', { model: this.model, input, truncate: false }, signal);
     if (!value || typeof value !== 'object' || !('model' in value) || value.model !== this.model ||
         !('embeddings' in value) || !Array.isArray(value.embeddings) || value.embeddings.length !== input.length) throw new Error('INVALID_OLLAMA_RESPONSE');

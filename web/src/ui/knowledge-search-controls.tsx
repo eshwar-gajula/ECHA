@@ -8,6 +8,11 @@ import { Input } from './input';
 export const semanticKnowledgeKey = (projectId: string) => ['project', projectId, 'semantic-knowledge'] as const;
 export type KnowledgeSearchMode = 'lexical' | 'semantic' | 'hybrid';
 
+/** Return focus after an index action only if the user has not moved it. */
+export function shouldRestoreIndexFocus(active: unknown, trigger: unknown, body: unknown): boolean {
+  return active === trigger || active === body || active === null;
+}
+
 export function semanticStatusDescription(status: SemanticKnowledgeStatus): string {
   if (status.configurationError) return 'Local semantic service configuration is invalid.';
   if (!status.configured) return 'Local semantic service is not configured.';
@@ -34,18 +39,31 @@ type Props = {
 export function KnowledgeSearchControls({ client, projectId, query, onQueryChange, mode, onModeChange, onSearch, busy, hasDocuments }: Props) {
   const cache = useQueryClient();
   const buildRequest = React.useRef<AbortController | null>(null);
+  const buildButton = React.useRef<HTMLButtonElement>(null);
+  const cancelButton = React.useRef<HTMLButtonElement>(null);
+  const indexStatus = React.useRef<HTMLDivElement>(null);
+  const restoreFocus = React.useRef<Element | null>(null);
   const [building, setBuilding] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [buildError, setBuildError] = React.useState('');
   const status = useQuery({ queryKey: semanticKnowledgeKey(projectId),
     queryFn: ({ signal }) => client.knowledgeSemanticStatus(projectId, signal), staleTime: 0 });
   React.useEffect(() => () => { buildRequest.current?.abort(); buildRequest.current = null; }, []);
+  React.useLayoutEffect(() => {
+    if (building || !restoreFocus.current) return;
+    const trigger = restoreFocus.current;
+    restoreFocus.current = null;
+    if (!shouldRestoreIndexFocus(document.activeElement, trigger, document.body)) return;
+    if (buildButton.current && !buildButton.current.disabled) buildButton.current.focus();
+    else indexStatus.current?.focus();
+  }, [building]);
   React.useEffect(() => {
     if (mode !== 'lexical' && status.data && status.data.status.state !== 'ready') onModeChange('lexical');
   }, [mode, status.data, onModeChange]);
 
   function cancelBuild() {
     if (!buildRequest.current) return;
+    if (document.activeElement === cancelButton.current) restoreFocus.current = cancelButton.current;
     buildRequest.current.abort(); buildRequest.current = null;
     setBuilding(false); setNotice('Cancellation requested. Checking the saved index status.');
     void status.refetch();
@@ -54,6 +72,7 @@ export function KnowledgeSearchControls({ client, projectId, query, onQueryChang
   async function build() {
     if (buildRequest.current) return;
     const controller = new AbortController();
+    const trigger = buildButton.current;
     buildRequest.current = controller;
     setBuilding(true); setNotice(''); setBuildError('');
     try {
@@ -65,23 +84,27 @@ export function KnowledgeSearchControls({ client, projectId, query, onQueryChang
       if (!controller.signal.aborted && buildRequest.current === controller)
         setBuildError('Could not build the semantic index. Check the local embedding service and try again.');
     } finally {
-      if (buildRequest.current === controller) { buildRequest.current = null; setBuilding(false); }
+      if (buildRequest.current === controller) {
+        if (document.activeElement === cancelButton.current) restoreFocus.current = cancelButton.current;
+        else if (document.activeElement === trigger || document.activeElement === document.body) restoreFocus.current = trigger;
+        buildRequest.current = null; setBuilding(false);
+      }
     }
   }
 
   const configured = status.data?.status.configured === true;
   const ready = configured && status.data?.status.state === 'ready';
   return <>
-    <div className="semantic-knowledge-controls" role="group" aria-label="Semantic index">
+    <div ref={indexStatus} tabIndex={-1} className="semantic-knowledge-controls" role="group" aria-label="Semantic index">
       <p className="help-text">Build an optional local semantic index to find related passages by meaning. This uses the configured local embedding model.</p>
       {status.isPending ? <p className="help-text" role="status">Checking semantic index…</p>
         : status.isError ? <div><p role="alert">Could not check the semantic index.</p>
           <Button type="button" variant="outline" size="sm" onClick={() => void status.refetch()}>Retry status</Button></div>
         : <p className="help-text" role="status">{semanticStatusDescription(status.data.status)}</p>}
-      <Button type="button" variant="outline" size="sm" disabled={building || !hasDocuments || !configured} aria-busy={building} onClick={() => void build()}>
+      <Button ref={buildButton} type="button" variant="outline" size="sm" disabled={building || !hasDocuments || !configured} aria-busy={building} onClick={() => void build()}>
         {building ? 'Building semantic index…' : ready || status.data?.status.state === 'stale' ? 'Rebuild semantic index' : 'Build semantic index'}
       </Button>
-      {building && <Button type="button" variant="outline" size="sm" onClick={cancelBuild}>Cancel build</Button>}
+      {building && <Button ref={cancelButton} type="button" variant="outline" size="sm" onClick={cancelBuild}>Cancel build</Button>}
       {notice && <p className="help-text" role="status">{notice}</p>}
       {buildError && <p className="alert" role="alert">{buildError}</p>}
     </div>

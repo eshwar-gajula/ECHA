@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const source = resolve('ECHA.md');
@@ -58,5 +58,7 @@ const rows = requirements.map(({ id, title, line }) => {
   const note = partial.get(id);
   return `| ${String(id).padStart(3, '0')} | ${title.replaceAll('|', '\\|')} | [ECHA.md](../../ECHA.md#L${line}) | ${note ?? '—'} | ${note ? 'See TEST_RESULTS.md where applicable' : '—'} | ${note ? 'Partial' : 'Not started'} |`;
 });
-const output = `# Requirement traceability\n\nGenerated from the 104 headings in the normative ECHA.md on 2026-12-04. Status is evidence based; a partial row does not satisfy its acceptance gate. The source file is in the parent directory of this repository. DELIVERABLE.md is the release contract for every row.\n\n| ID | Requirement | Source | Current implementation | Evidence | Status |\n|---|---|---|---|---|---|\n${rows.join('\n')}`;
-writeFileSync('docs/implementation/TRACEABILITY.md', output);
+const output = `# Requirement traceability\n\nGenerated inventory from the 104 headings in ECHA.md. Review each row against current evidence before updating the authoritative matrix. A partial row does not satisfy its acceptance gate. DELIVERABLE.md is the release contract for every row.\n\n| ID | Requirement | Source | Current implementation | Evidence | Status |\n|---|---|---|---|---|---|\n${rows.join('\n')}\n`;
+// The maintained matrix contains evidence and decisions that this initial
+// inventory cannot reconstruct. Emit a reviewable draft without overwriting it.
+process.stdout.write(output);

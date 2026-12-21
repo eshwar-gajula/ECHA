@@ -9,6 +9,7 @@ import { ActivityDecisions } from './activity-decisions';
 import { ActivityCurrentWork } from './activity-current-work';
 import { ActivitySpecialists } from './activity-specialists';
 import { pauseActivityTimeline, pendingActivityCount } from './activity-timeline-pause';
+import { nextActivityAnnouncement } from './activity-announcements';
 import type { AgentRunActivity } from '../api';
 
 export type ActivityEvent = {
@@ -123,11 +124,7 @@ export function ActivityCenter({
   const [pausedTimeline, setPausedTimeline] = useState<ReturnType<typeof pauseActivityTimeline> | null>(null);
   const timelineEvents = pausedTimeline?.events ?? recentEvents;
   const pendingTimelineCount = pausedTimeline ? pendingActivityCount(recentEvents, pausedTimeline.lastSequence) : 0;
-  const newestEvent = timelineEvents[0];
-  const newestEventAnnouncement = newestEvent
-    ? [activityEventLabel(newestEvent.type, newestEvent.payload), activityEventDescription(newestEvent, tasks)].filter(Boolean).join('. ')
-    : '';
-  const [activityAnnouncement, setActivityAnnouncement] = useState('');
+  const [activityAnnouncement, setActivityAnnouncement] = useState({ text: '', key: '' });
   const [activityCategory, setActivityCategory] = useState<ActivityCategory>('all');
   const [activityTaskId, setActivityTaskId] = useState('');
   const [activitySearch, setActivitySearch] = useState('');
@@ -236,7 +233,7 @@ export function ActivityCenter({
   const inboxHeadingRef = useRef<HTMLHeadingElement>(null);
   const dismissCancelRef = useRef<HTMLButtonElement>(null);
   const dismissTriggerId = useRef('');
-  const previousNewestEventId = useRef<string | null>(null);
+  const previousActivitySequence = useRef<number | null>(null);
   const questionInputRef = useRef<HTMLTextAreaElement>(null);
   const focusedQuestionRef = useRef<string | null>(null);
   const revealedQuestionRef = useRef<string | null>(null);
@@ -374,12 +371,13 @@ export function ActivityCenter({
   }
 
   useEffect(() => {
-    if (!newestEvent) { previousNewestEventId.current = null; return; }
-    if (previousNewestEventId.current === null) { previousNewestEventId.current = newestEvent.id; return; }
-    if (previousNewestEventId.current === newestEvent.id) return;
-    previousNewestEventId.current = newestEvent.id;
-    if (view === 'activity' && streamStatus === 'connected' && !pausedTimeline) setActivityAnnouncement(newestEventAnnouncement);
-  }, [newestEvent?.id, newestEventAnnouncement, streamStatus, view, pausedTimeline]);
+    if (isLoading) return;
+    const next = nextActivityAnnouncement(previousActivitySequence.current, recentEvents, visibleEvents,
+      view === 'activity' && streamStatus === 'connected' && !pausedTimeline);
+    previousActivitySequence.current = next.sequence;
+    if (next.event) setActivityAnnouncement({ key: next.event.id, text: [activityEventLabel(next.event.type, next.event.payload),
+      activityEventDescription(next.event, tasks)].filter(Boolean).join('. ') });
+  }, [recentEvents, visibleEvents, tasks, streamStatus, view, pausedTimeline, isLoading]);
 
   return <section className="activity-center" aria-labelledby="activity-center-title">
     <header className="activity-center-header">
@@ -407,7 +405,7 @@ export function ActivityCenter({
       }}>Retry live updates</button>}
     </div>}
 
-    {!isInbox && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{activityAnnouncement}</p>}
+    {!isInbox && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true"><span key={activityAnnouncement.key}>{activityAnnouncement.text}</span></p>}
 
     {error && <div className="activity-error" role="alert"><span>{error}</span>
       {onRetry && <button type="button" className="activity-secondary-button" onClick={onRetry}>Try again</button>}
@@ -554,10 +552,9 @@ export function ActivityCenter({
         <div className="activity-timeline-controls">
           <button type="button" className="activity-secondary-button" onClick={() => {
             if (pausedTimeline) {
-              previousNewestEventId.current = recentEvents[0]?.id ?? null;
-              setPausedTimeline(null); setActivityAnnouncement('Activity timeline resumed.');
+              setPausedTimeline(null); setActivityAnnouncement({ key: 'resumed', text: 'Activity timeline resumed.' });
             }
-            else { setPausedTimeline(pauseActivityTimeline(recentEvents)); setActivityAnnouncement('Activity timeline paused.'); }
+            else { setPausedTimeline(pauseActivityTimeline(recentEvents)); setActivityAnnouncement({ key: 'paused', text: 'Activity timeline paused.' }); }
           }}>{pausedTimeline ? 'Resume timeline updates' : 'Pause timeline updates'}</button>
           {pausedTimeline && <span role="status">Timeline paused. {pendingTimelineCount} newer loaded {pendingTimelineCount === 1 ? 'update' : 'updates'}. Current work continues updating.</span>}
         </div>

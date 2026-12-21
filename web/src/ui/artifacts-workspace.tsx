@@ -5,6 +5,7 @@ import { ApiError, createApi, MAX_PROJECT_ARTIFACT_BYTES, type ProjectArtifact }
 import { projectArtifactQueryOptions, projectArtifactVersionQueryOptions, projectArtifactVersionsQueryOptions, projectArtifactsQueryOptions, queryKeys } from '../query';
 import { Button } from './button';
 import { diffArtifactLines } from './artifact-diff';
+import { mergeArtifactDraft } from './artifact-merge';
 import { artifactSwitchAction } from './artifact-switch';
 import { ArtifactLibrarySearch } from './artifact-library-search';
 import { ArtifactVerification } from './artifact-verification';
@@ -165,6 +166,9 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
   const draftConflictDiff = useMemo(() => hasConflict && artifact
     ? diffArtifactLines(artifact.content, draft) : null,
   [hasConflict, artifact?.content, draft]);
+  const mergedDraft = useMemo(() => hasConflict && artifact && draftBase
+    ? mergeArtifactDraft(draftBase.content, draft, artifact.content) : null,
+  [hasConflict, artifact?.content, draftBase, draft]);
 
   const setDraftBaseFor = (next: ProjectArtifact | null) => {
     const base = next ? artifactDraftBase(next) : null;
@@ -743,7 +747,7 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
 
                   {hasConflict && draftConflictDiff && <section className="artifacts-diff-panel artifacts-conflict-panel" aria-labelledby="artifact-conflict-heading">
                     <div className="artifacts-diff-heading"><div><p className="artifacts-eyebrow">CONCURRENT EDIT</p><h3 id="artifact-conflict-heading">Your draft compared with revision {artifact.version}</h3>
-                      <p className="artifacts-conflict-copy">Your text is still in the editor. Choose the latest revision or keep your draft and save it as the next revision.</p></div>
+                      <p className="artifacts-conflict-copy">Your text is still in the editor. Review the latest revision, keep your draft, or merge separate changes when possible.</p></div>
                       <div className="artifacts-save-actions"><Button variant="outline" size="sm" type="button" data-artifact-action="use-latest" disabled={busy !== null} onClick={() => {
                         setDraftBaseFor(artifact);
                         writeDraft(artifact.content);
@@ -753,10 +757,15 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
                         setStatus(`Loaded revision ${artifact.version}.`);
                         setError('');
                       }}>Use latest revision</Button>
+                        {mergedDraft !== null && <Button variant="outline" size="sm" type="button" data-artifact-action="merge-draft" disabled={busy !== null} onClick={() => {
+                          changeDraft(mergedDraft); setDraftBaseFor(artifact); setHasConflict(false);
+                          setStatus('Separate changes merged into the editor. Review and save to create a new revision.'); setError('');
+                        }}>Merge separate changes</Button>}
                         <Button variant="secondary" size="sm" type="button" data-artifact-action="keep-draft" disabled={busy !== null} onClick={() => {
                           setDraftBaseFor(artifact); setHasConflict(false); setStatus(`Your draft is preserved. Saving now will create revision ${artifact.version + 1}.`); setError('');
                         }}>Keep my draft</Button></div>
                     </div>
+                    {mergedDraft === null && <p className="artifacts-history-note">Changes overlap or cannot be safely separated. Review the comparison and edit the draft manually.</p>}
                     <p className="artifacts-diff-legend"><span className="removed-label">− Saved version</span><span className="added-label">+ Your draft</span></p>
                     <ol className="artifacts-diff-list" aria-label="Your draft compared with the latest saved revision">{draftConflictDiff.lines.map((line, index) => <li className={`diff-${line.kind}`} key={`draft-${line.kind}-${index}-${line.beforeLine ?? 'x'}-${line.afterLine ?? 'x'}`}>
                       <span className="diff-kind">{line.kind === 'added' ? '+ Your draft' : line.kind === 'removed' ? '− Saved' : 'Unchanged'}</span>

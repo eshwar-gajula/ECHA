@@ -6,14 +6,23 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Value } from 'typebox/value';
 import { captureWorkspaceDirectoryIdentity } from '../src/workspace-boundary.js';
-import { readWorkspaceGitHistory } from '../src/workspace-git-history.js';
+import { isGitHistoryDate, readWorkspaceGitHistory } from '../src/workspace-git-history.js';
 import { gitHistoryResponse } from '../src/workspace-git-contracts.js';
 import { createWorkspaceGitApi } from '../src/workspace-git-api.js';
 import { Store } from '../src/storage.js';
 
+test('Git history accepts both UTC and numeric ISO offsets', () => {
+  assert.equal(isGitHistoryDate('2026-12-21T00:00:00Z'), true);
+  assert.equal(isGitHistoryDate('2026-12-21T00:00:00+05:30'), true);
+  assert.equal(isGitHistoryDate('2026-12-21T00:00:00-08:00'), true);
+  assert.equal(isGitHistoryDate('2026-12-21T00:00:00'), false);
+  assert.equal(isGitHistoryDate('2026-12-21T00:00:00Z\n'), false);
+});
+
 test('real Git history pages stay bound to HEAD and preserve the working tree', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'echa-git-history-'));
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, windowsHide: true, stdio: 'pipe' }).toString().trim();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, windowsHide: true, stdio: 'pipe',
+    env: { ...process.env, GIT_AUTHOR_DATE: '2026-12-21T00:00:00Z', GIT_COMMITTER_DATE: '2026-12-21T00:00:00Z' } }).toString().trim();
   try {
     git('init', '-b', 'main');
     for (let i = 0; i < 23; i++) git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', `Change ${i}`);

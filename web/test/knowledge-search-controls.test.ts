@@ -4,7 +4,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createApi } from '../src/api';
-import { KnowledgeSearchControls, semanticKnowledgeKey, semanticStatusDescription } from '../src/ui/knowledge-search-controls';
+import { KnowledgeSearchControls, semanticKnowledgeKey, semanticStatusDescription, shouldRestoreIndexFocus } from '../src/ui/knowledge-search-controls';
+
+test('index build focus recovery leaves a user-selected control alone', () => {
+  const trigger = {}, body = {}, other = {};
+  assert.equal(shouldRestoreIndexFocus(trigger, trigger, body), true);
+  assert.equal(shouldRestoreIndexFocus(body, trigger, body), true);
+  assert.equal(shouldRestoreIndexFocus(null, trigger, body), true);
+  assert.equal(shouldRestoreIndexFocus(other, trigger, body), false);
+});
 
 test('semantic status describes configured, missing, stale and ready indexes', () => {
   assert.match(semanticStatusDescription({ state: 'missing', configured: false }), /not configured/u);
@@ -17,7 +25,7 @@ test('semantic status describes configured, missing, stale and ready indexes', (
 test('search controls expose labeled inputs and prevent semantic use before status is available', () => {
   const client = new QueryClient();
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(KnowledgeSearchControls, {
-    client: createApi('test-token'), projectId: 'a', query: '', mode: 'lexical', busy: false, hasDocuments: true,
+    client: createApi('fixture'), projectId: 'a', query: '', mode: 'lexical', busy: false, hasDocuments: true,
     onQueryChange() {}, onModeChange() {}, onSearch() {}
   })));
   assert.match(html, /for="knowledge-query"/u);
@@ -37,7 +45,7 @@ test('semantic API uses encoded project/query, authenticated requests and cancel
       { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
   try {
-    const api = createApi('test-token');
+    const api = createApi('fixture');
     await api.knowledgeSemanticStatus('a/b', controller.signal);
     await api.buildKnowledgeSemantic('a/b', controller.signal);
     await api.searchKnowledge('a/b', 'a & b', 'semantic', controller.signal);
@@ -48,7 +56,7 @@ test('semantic API uses encoded project/query, authenticated requests and cancel
     assert.match(calls[3]!.path, /q=a%20%26%20b$/u);
     for (const { options } of calls) {
       assert.equal(options.signal, controller.signal);
-      assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer test-token');
+      assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer fixture');
     }
   } finally { globalThis.fetch = original; }
 });

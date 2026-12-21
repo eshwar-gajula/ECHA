@@ -100,7 +100,20 @@ export class SemanticMemoryIndex {
           if (bytes + size > 64 * 1024) break;
           texts.push(text); bytes += size;
         }
-        const batch = await this.client.embed(texts, operation);
+        // Identity resolution and earlier batches can await long enough for a
+        // memory to be corrected, deleted, expired, or made private. Do not
+        // dispatch a stale snapshot to even a local embedding provider.
+        const assertBatchCurrent = () => {
+          for (const entry of missing.slice(offset, offset + texts.length)) {
+            const current = this.store.getMemory(projectId, entry.item.id);
+            if (!current || current.revision !== entry.item.revision || hash(current.content) !== hash(entry.item.content)) {
+              throw new Error('SEMANTIC_MEMORY_CONFLICT');
+            }
+          }
+        };
+        assertBatchCurrent();
+        operation.throwIfAborted();
+        const batch = await this.client.embed(texts, operation, assertBatchCurrent);
         if (!sameIdentity(identity, batch.identity)) throw new Error('OLLAMA_MODEL_CHANGED');
         if (!Number.isSafeInteger(batch.dimensions) || batch.dimensions < 1 || batch.dimensions > 8192 ||
           (dimensions && dimensions !== batch.dimensions) || batch.dimensions * active.length > MAX_FLOATS ||

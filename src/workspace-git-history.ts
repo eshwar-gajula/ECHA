@@ -8,6 +8,11 @@ import { resolveWorkspaceGit } from './workspace-git-executable.js';
 
 const execute = promisify(execFile);
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+// ISO 8601 permits both Z and numeric offsets for UTC. Git builds can
+// represent the zero offset differently across platforms.
+export function isGitHistoryDate(value: string): boolean {
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/u.test(value);
+}
 export const GIT_HISTORY_PAGE_SIZE = 20;
 export const GIT_HISTORY_MAX_OFFSET = 980;
 
@@ -57,7 +62,7 @@ export async function readWorkspaceGitHistory(identity: WorkspaceDirectoryIdenti
     const [hash, rawParents, author, date, subject] = fields.slice(i, i + 5) as [string, string, string, string, string];
     const parents = rawParents ? rawParents.split(' ') : [];
     if (!oid.test(hash) || parents.length > 32 || parents.some(parent => !oid.test(parent)) ||
-        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/u.test(date)) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
+        !isGitHistoryDate(date)) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
     commits.push({ hash, parents, author: display(author), date, subject: display(subject) });
   }
   await assertDirectGitMetadata(identity, signal);

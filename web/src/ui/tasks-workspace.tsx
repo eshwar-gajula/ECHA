@@ -576,7 +576,7 @@ export function TasksWorkspace({ tasks, isLoading = false, error = null, taskDet
     </form>
 
     <TaskFilters search={search} filter={filter} sort={sort} onSearch={setSearch} onFilter={setFilter} onSort={setSort}
-      onClear={() => { setSearch(''); setFilter('all'); }} />
+      onClear={() => { setSearch(''); setFilter('all'); setSort('updated-desc'); }} />
     {!isLoading && <p className="tasks-filter-summary" role="status">Showing {visibleTasks.length} of {tasks.length} tasks.</p>}
 
     {actionError && <p className="tasks-error" role="alert">{actionError}</p>}

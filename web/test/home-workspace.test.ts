@@ -126,7 +126,7 @@ test('Home leads with project-backed activity and keeps task creation compact', 
   assert.match(html, /Compare local model options · queued → running/);
   assert.match(html, /Research partner/);
   assert.match(html, /Review model comparison/);
-  assert.match(html, /<form class="home-task-composer" aria-label="Create a quick task">/);
+  assert.match(html, /<form class="home-task-composer" tabindex="-1" aria-label="Create a quick task">/);
   assert.match(html, /id="home-task-objective" rows="2"/);
   assert.match(html, /Create task/);
   assert.doesNotMatch(html, /Website analysis|Job research|Project deployment|Sample activity/);

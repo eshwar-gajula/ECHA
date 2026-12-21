@@ -178,10 +178,18 @@ export async function runRemoteWorker(endpoint: string, token: string, signal: A
       if (response.status === 429 || response.status >= 500) throw new WorkerTransportError(workerRetryAfter(response.headers.get('retry-after')));
       throw new Error(response.status === 401 ? 'WORKER_UNAUTHORIZED' : 'WORKER_REQUEST_FAILED');
     }
+    // A successful claim may have acquired a lease before a proxy damaged the
+    // response. Treat every malformed body as uncertain and retry the same
+    // nonce, including failures detected before reading the body.
+    const invalidBody = () => path === '/worker/v1/claim'
+      ? new UncertainClaimResponseError() : new Error('INVALID_WORKER_RESPONSE');
     const length = response.headers.get('content-length');
-    if (length && Number(length) > 128_000) throw new Error('INVALID_WORKER_RESPONSE');
+    if (length !== null && (!/^\d+$/u.test(length) || Number(length) > 128_000)) {
+      void response.body?.cancel().catch(() => {});
+      throw invalidBody();
+    }
     const reader = response.body?.getReader();
-    if (!reader) throw new Error('INVALID_WORKER_RESPONSE');
+    if (!reader) throw invalidBody();
     const chunks: Uint8Array[] = [];
     let bytes = 0;
     try {
@@ -189,12 +197,13 @@ export async function runRemoteWorker(endpoint: string, token: string, signal: A
         const part = await untilAborted(reader.read(), transportSignal);
         if (part.done) break;
         bytes += part.value.byteLength;
-        if (bytes > 128_000) throw new Error('INVALID_WORKER_RESPONSE');
+        if (bytes > 128_000) throw invalidBody();
         chunks.push(part.value);
       }
     } catch (error) {
       requestSignal.throwIfAborted();
-      if (error instanceof Error && error.message === 'INVALID_WORKER_RESPONSE') throw error;
+      if (error instanceof UncertainClaimResponseError ||
+          (error instanceof Error && error.message === 'INVALID_WORKER_RESPONSE')) throw error;
       throw new WorkerTransportError();
     } finally { void reader.cancel().catch(() => {}); reader.releaseLock(); }
     let parsed: unknown;

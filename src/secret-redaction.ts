@@ -7,7 +7,7 @@ const patterns = [
 
 /** Match credential fields by name even when their values have no recognizable format. */
 export function isSensitiveCredentialField(key: string): boolean {
-  return /^(?:authorization|proxy[_-]?authorization|api[_-]?(?:key|token)|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret|token)$/iu.test(key);
+  return /^(?:authorization|proxy[_-]?authorization|(?:set[_-]?)?cookies?|(?:x[_-]?)?api[_-]?(?:key|token|secret)|(?:access|refresh|id|session|auth|bearer)[_-]?token|client[_-]?secret|(?:aws[_-]?)?secret[_-]?access[_-]?key|(?:ssh[_-]?)?private[_-]?key|password|passphrase|secret|token)$/iu.test(key);
 }
 
 export function redactSecrets(text: string): string {

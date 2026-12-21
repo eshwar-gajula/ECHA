@@ -14,13 +14,13 @@ test('task filters expose labelled search and status controls', () => {
   assert.match(html, /Search tasks/u);
   assert.match(html, /Filter tasks/u);
   assert.match(html, /type="search"/u);
-  assert.doesNotMatch(html, /Clear filters/u);
+  assert.doesNotMatch(html, /Reset search, filters and sort/u);
 });
 
 test('clear action is available for either search or status filters', () => {
-  assert.match(render('release', 'all'), /Clear filters/u);
-  assert.match(render('', 'review'), /Clear filters/u);
-  assert.doesNotMatch(render('  ', 'all'), /Clear filters/u);
+  assert.match(render('release', 'all'), /Reset search, filters and sort/u);
+  assert.match(render('', 'review'), /Reset search, filters and sort/u);
+  assert.doesNotMatch(render('  ', 'all'), /Reset search, filters and sort/u);
   assert.match(render('', 'review'), /value="review" selected/u);
 });
 

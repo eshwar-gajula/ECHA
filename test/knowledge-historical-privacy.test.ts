@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readVerifiedKnowledgeSource } from '../src/knowledge-index.js';
+import { readVerifiedKnowledgeSource, verifyKnowledgeSearchResults } from '../src/knowledge-index.js';
 import { verifiedKnowledgeSearch } from '../src/knowledge-search-verification.js';
 import { Store } from '../src/storage.js';
 
@@ -28,6 +28,9 @@ test('legacy indexed secrets and private paths are withheld without altering the
     store.syncKnowledgeDocuments(project.id, root, documents, null);
     const before = store.searchKnowledgeDocuments(project.id, 'common marker')!;
     assert.equal(before.length, 3);
+    assert.ok(await readVerifiedKnowledgeSource(root, 'safe.md', documents[0]!.sha256), 'the safe source must be readable before search');
+    const individuallyVerified = await verifyKnowledgeSearchResults(root, before.filter(result => result.path === 'safe.md'));
+    assert.equal(individuallyVerified.results.length, 1, 'the safe search candidate must verify independently');
     const result = await verifiedKnowledgeSearch(store, project.id, () => before, async () => root);
     assert.deepEqual(result.results.map(item => item.path), ['safe.md']);
     assert.equal(result.staleCount, 2);
