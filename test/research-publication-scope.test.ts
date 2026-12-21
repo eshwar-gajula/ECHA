@@ -29,6 +29,28 @@ test('JSON-LD for a related article cannot assign or conflict with the current p
   assert.equal(publicationEvidence(article('https://other.example.net/current', '2025-05-10'), now, url), null);
 });
 
+test('unidentified graph articles cannot assign or conflict with a source-bound date', () => {
+  const unbound = '<script type="application/ld+json">' + JSON.stringify({ '@graph': [
+    { '@type': 'NewsArticle', datePublished: '2025-01-01' }
+  ] }) + '</script>';
+  assert.equal(publicationEvidence(unbound, now, url), null);
+  assert.deepEqual(publicationEvidence(unbound + article(url, '2025-05-10'), now, url),
+    { date: '2025-05-10T00:00:00.000Z', basis: 'article-jsonld' });
+  // Without a source URL the parser can still inspect an unbound declaration.
+  assert.deepEqual(publicationEvidence(unbound, now), { date: '2025-01-01T00:00:00.000Z', basis: 'article-jsonld' });
+});
+
+test('remote ingestion does not attribute an unbound graph date to the requested page', async () => {
+  const html = '<html><title>Current</title><script type="application/ld+json">' +
+    '{"@type":"NewsArticle","datePublished":"2025-01-01"}</script><main>Current article evidence.</main></html>';
+  const result = await ingestRemoteResearchSource('project', url, true, {
+    projectPrivacy: () => 'cloud-assisted', resolve: async () => ['8.8.8.8'],
+    request: async () => ({ status: 200, contentType: 'text/html', body: Buffer.from(html) })
+  });
+  assert.equal(result.publishedAt, null);
+  assert.equal(result.publicationBasis, 'unknown');
+});
+
 test('remote ingestion binds publication declarations to the requested source', async () => {
   const html = '<html><title>Current</title>' + article('https://docs.example.org/related', '2025-01-01') +
     '<main><p>Current article evidence.</p></main></html>';

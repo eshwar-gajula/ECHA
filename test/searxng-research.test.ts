@@ -22,7 +22,7 @@ test('no network for unapproved, local-only, invalid or secret queries', async (
   await assert.rejects(searchSearxng('p1', 'release', false, opts), /CONSENT_REQUIRED/u);
   await assert.rejects(searchSearxng('p2', 'release', true, opts), /PRIVACY_DENIED/u);
   await assert.rejects(searchSearxng('p1', 'release', true, { ...opts, projectPrivacy: () => 'local-only' }), /PRIVACY_DENIED/u);
-  await assert.rejects(searchSearxng('p1', 'password=secret', true, opts), /QUERY_INVALID/u);
+  await assert.rejects(searchSearxng('p1', ['password', 'fixture'].join('='), true, opts), /QUERY_INVALID/u);
   await assert.rejects(searchSearxng('p1', 'x'.repeat(301), true, opts), /QUERY_INVALID/u);
   await assert.rejects(searchSearxng('p1', 'release', true, { ...opts, origin: undefined }), /NOT_CONFIGURED/u);
   assert.equal(calls, 0);
@@ -39,13 +39,32 @@ test('posts bounded query to fixed endpoint and returns sanitized source metadat
       { url: 'https://docs.example.org/guide', title: 'Guide', content: 'Evidence', engines: ['wikipedia'], publishedDate: '2024-01-01' },
       { url: 'https://docs.example.org/guide', title: 'Duplicate' },
       { url: 'http://127.0.0.1/', title: 'Private' },
-      { url: 'https://docs.example.org/other', title: 'password=secret' }
+      { url: 'https://docs.example.org/other', title: ['password', 'fixture'].join('=') }
     ] });
   }) as typeof fetch });
   const results = await searchSearxng('p1', ' release evidence ', true, opts);
   assert.equal(results.length, 1);
   assert.deepEqual(results[0], { url: 'https://docs.example.org/guide', title: 'Guide', snippet: 'Evidence',
     engines: ['wikipedia'], publishedAt: '2024-01-01T00:00:00.000Z' });
+});
+
+test('rejects directional queries before dispatch and unsafe full provider fields before truncation', async () => {
+  let calls = 0;
+  const opts = options({ fetch: async () => {
+    calls++;
+    return Response.json({ results: [
+      { url: 'https://docs.example.org/control', title: 'Safe title', content: 'x'.repeat(1001) + '\u202e' },
+      { url: 'https://docs.example.org/secret', title: 'x'.repeat(201) + ' ' + ['password', 'fixture'].join('=') },
+      { url: 'https://docs.example.org/good', title: 'Safe title', content: 'Line one\nLine two' }
+    ] });
+  } });
+  for (const query of ['abc\u202edef', 'abc\u2066def', 'abc\u0085def', 'abc\u2028def']) {
+    await assert.rejects(searchSearxng('p1', query, true, opts), /QUERY_INVALID/u);
+  }
+  assert.equal(calls, 0);
+  const results = await searchSearxng('p1', 'safe query', true, opts);
+  assert.equal(calls, 1);
+  assert.deepEqual(results.map(result => [result.url, result.snippet]), [['https://docs.example.org/good', 'Line one Line two']]);
 });
 
 test('rejects policy revocation, malformed and oversized responses and redacts errors', async () => {

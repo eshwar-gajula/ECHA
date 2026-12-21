@@ -151,7 +151,7 @@ import { parseWorkspaceTestQuery, workspaceValidateResponseSchema, workspaceBuil
 import { parseProjectEventCursor, parseProjectEventPageQuery, projectEventListSchema, projectEventHistorySchema } from './project-event-contracts.js';
 import { ProjectEventStreamAdmission } from './project-event-stream-admission.js';
 import { followUpInputSchema, followUpKeySchema, followUpEligibilitySchema } from './task-follow-up-contracts.js';
-import { taskResponseSchema } from './task-contracts.js';
+import { taskResponseSchema, personalAgentScheduleOccurrenceList } from './task-contracts.js';
 import { workspaceWriteApprovalInput, workspaceWriteApprovalResponse, workspaceWriteRevocationResponse, patchReviewResponse, patchApplyResponse, patchRollbackResponse, patchRejectResponse, patchRecoveryResponse, taskPatchReviewPage } from './workspace-patch-contracts.js';
 import { WindowsUiaError, WindowsUiaService, windowsUiaActionSchema } from './windows-uia.js';
 import { LocalDiagnostics, type DiagnosticOutcome } from './local-diagnostics.js';
@@ -3650,8 +3650,24 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     c.header('cache-control', 'no-store');
     return c.json(result);
   });
+  app.get('/v1/projects/:projectId/personal-agents/:agentId/schedules/:scheduleId/occurrences', c => {
+    const { projectId, agentId, scheduleId } = c.req.param();
+    const query = new URL(c.req.url).searchParams;
+    if ([...query.keys()].some(key => key !== 'before' || query.getAll(key).length !== 1)) return c.json({ error: 'INVALID_OCCURRENCE_CURSOR' }, 400);
+    try {
+      const result = store.listPersonalAgentScheduleOccurrences(projectId, agentId, scheduleId, query.get('before') ?? undefined);
+      if (!result) return c.json({ error: 'SCHEDULE_NOT_FOUND' }, 404);
+      if (!Value.Check(personalAgentScheduleOccurrenceList, result)) return c.json({ error: 'INVALID_OCCURRENCE_HISTORY' }, 500);
+      c.header('cache-control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'INVALID_OCCURRENCE_CURSOR') return c.json({ error: error.message }, 400);
+      throw error;
+    }
+  });
   app.all('/v1/projects/:projectId/personal-agents/:agentId/event-triggers', c => personalAgentEventTriggerApi.fetch(c.req.raw));
   app.all('/v1/projects/:projectId/personal-agents/:agentId/event-triggers/:triggerId', c => personalAgentEventTriggerApi.fetch(c.req.raw));
+  app.all('/v1/projects/:projectId/personal-agents/:agentId/event-triggers/:triggerId/fires', c => personalAgentEventTriggerApi.fetch(c.req.raw));
   app.post('/v1/projects/:projectId/personal-agents/:agentId/schedules', async c => {
     const { projectId, agentId } = c.req.param();
     if (!store.getProject(projectId)) return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);

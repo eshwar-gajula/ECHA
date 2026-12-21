@@ -965,9 +965,12 @@ export class LocalBrowserTask {
       if (dispatch.status === 'policy-blocked') throw new Error(dispatch.reason === 'review-mismatch'
         ? 'BROWSER_DOWNLOAD_REVIEW_MISMATCH' : 'BROWSER_DOWNLOAD_POLICY_BLOCKED');
       if (dispatch.status === 'uncertain') {
+        // Chromium can destroy the isolated execution context during the
+        // navigation before Runtime.callFunctionOn returns. Never dispatch
+        // again, but still accept independently correlated CDP request and
+        // response evidence for this one reviewed transfer.
         navigationMayHaveDispatched = true;
         markOnce();
-        throw new BrowserActionOutcomeUnknown();
       }
       navigationMayHaveDispatched = true;
       markOnce();

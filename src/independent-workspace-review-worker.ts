@@ -1,12 +1,13 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { isSecurityReviewPath, reviewSource, type SecurityReviewFinding } from './secure-code-review.js';
 import { reviewWorkspaceModuleLinks, type ModuleReviewFinding } from './independent-module-review.js';
+import { isWorkspaceTestFixturePath } from './workspace-test-fixtures.js';
 
 const { files } = workerData as { files: Record<string, string> };
 const findings: Array<SecurityReviewFinding | ModuleReviewFinding> = [];
 let filesReviewed = 0, truncated = false;
 for (const [path, source] of Object.entries(files)) {
-  if (path === 'package.json' || path.endsWith('/package.json')) continue;
+  if (isWorkspaceTestFixturePath(path)) continue;
   if (!isSecurityReviewPath(path)) { truncated = true; continue; }
   const next = reviewSource(path, source);
   filesReviewed++;

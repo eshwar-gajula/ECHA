@@ -155,6 +155,9 @@ export type PersonalAgent = { id: string; projectId: string; name: string; goal:
 export type NewPersonalAgent = { name: string; goal: string; personality?: string; instructions?: string; privacy?: Privacy };
 export type UpdatePersonalAgent = Partial<Pick<PersonalAgent, 'name' | 'goal' | 'personality' | 'instructions' | 'privacy' | 'state'>>;
 export type PersonalAgentScheduleRecurrence = { frequency: 'daily' } | { frequency: 'weekly'; weekdays: number[] };
+export type PersonalAgentScheduleOccurrence = { id: string; localDateTime: string; dueAt: string | null;
+  state: 'promoted' | 'skipped'; taskId: string | null; coalescedCount: number;
+  coalescedThroughLocalDateTime: string | null; createdAt: string };
 export type PersonalAgentSchedule = {
   id: string; projectId: string; agentId: string; objective: string; localDateTime: string; timeZone: string;
   disambiguation: 'earlier' | 'later' | null; dueAt: string; misfirePolicy: 'run_once' | 'skip'; backgroundAllowed: boolean;
@@ -167,6 +170,9 @@ export type NewPersonalAgentSchedule = {
   recurrence?: PersonalAgentScheduleRecurrence; misfirePolicy: 'run_once' | 'skip'; backgroundAllowed: boolean;
 };
 export type PersonalAgentEventTriggerType = 'task.failed' | 'task.blocked';
+export type PersonalAgentTriggerFire = { id: string; sourceSequence: number; sourceEventType: PersonalAgentEventTriggerType;
+  sourceTaskId: string; taskId: string; notificationState: 'disabled' | 'pending' | 'delivered' | 'suppressed';
+  notificationDueAt: string | null; createdAt: string };
 export type QuietHours = { start: string; end: string; timeZone: string };
 export type PersonalAgentEventTrigger = {
   id: string; projectId: string; agentId: string; eventType: PersonalAgentEventTriggerType; objective: string;
@@ -978,6 +984,12 @@ export function createApi(token: string) {
     personalAgentSchedules: (projectId: string, agentId: string, signal?: AbortSignal) =>
       request<{ schedules: PersonalAgentSchedule[]; truncated: boolean }>(
         `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/schedules`, { signal }),
+    personalAgentScheduleOccurrences: (projectId: string, agentId: string, scheduleId: string, before?: string, signal?: AbortSignal) => {
+      const query = new URLSearchParams();
+      if (before) query.set('before', before);
+      return request<{ occurrences: PersonalAgentScheduleOccurrence[]; nextBefore: string | null }>(
+        `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/schedules/${encodeURIComponent(scheduleId)}/occurrences?${query}`, { signal });
+    },
     createPersonalAgentSchedule: (projectId: string, agentId: string, input: NewPersonalAgentSchedule, idempotencyKey: string) =>
       request<{ schedule: PersonalAgentSchedule }>(
         `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/schedules`,
@@ -989,6 +1001,13 @@ export function createApi(token: string) {
     personalAgentEventTriggers: (projectId: string, agentId: string, signal?: AbortSignal) =>
       request<{ triggers: PersonalAgentEventTrigger[]; truncated: boolean }>(
         `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/event-triggers`, { signal }),
+    personalAgentTriggerFires: (projectId: string, agentId: string, triggerId: string, before?: number, signal?: AbortSignal) =>
+      request<{ fires: PersonalAgentTriggerFire[]; nextBefore: number | null }>(
+        `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/event-triggers/${encodeURIComponent(triggerId)}/fires${before === undefined ? '' : '?before=' + before}`, { signal }),
+    updatePersonalAgentTriggerNotifications: (projectId: string, agentId: string, triggerId: string, input: Pick<NewPersonalAgentEventTrigger, 'notificationsEnabled' | 'quietHours'>) =>
+      request<{ trigger: PersonalAgentEventTrigger }>(
+        `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/event-triggers/${encodeURIComponent(triggerId)}`,
+        { method: 'PATCH', body: JSON.stringify(input) }),
     createPersonalAgentEventTrigger: (projectId: string, agentId: string, input: NewPersonalAgentEventTrigger, idempotencyKey: string) =>
       request<{ trigger: PersonalAgentEventTrigger }>(
         `/v1/projects/${encodeURIComponent(projectId)}/personal-agents/${encodeURIComponent(agentId)}/event-triggers`,
@@ -1824,7 +1843,7 @@ export function createApi(token: string) {
       request<{ revoked: boolean }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/workspace/git-commit-approvals/${encodeURIComponent(approvalId)}`, { method: 'DELETE' }),
     workspaceGitDiff: (projectId: string, taskId: string, path: string, signal?: AbortSignal) => {
       const query = new URLSearchParams({ path });
-      return request<{ path: string; original: string; modified: string; originalSha256: string | null; modifiedSha256: string; tracked: boolean }>(
+      return request<{ path: string; original: string; modified: string; originalSha256: string | null; modifiedSha256: string | null; tracked: boolean }>(
         `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/workspace/git-diff?${query}`, { signal });
     },
     createWorkspacePatchProposal: (projectId: string, taskId: string, input: { path: string; originalSha256: string; content: string } | { path: string; create: true; content: string }) =>

@@ -67,6 +67,13 @@ export class LocalInferenceCoordinator {
   private claim(resource: string, owner: string): number | undefined {
     let transaction = false;
     try {
+      // Contenders usually find every slot occupied. Avoid taking a write lock
+      // in that case so the current owner can renew without contention. The
+      // transaction below still makes the authoritative allocation decision.
+      const availability = this.db.prepare(`SELECT capacity, (SELECT count(*) FROM inference_leases
+        WHERE resource=? AND expires_ms>${NOW}) AS occupied FROM inference_resources WHERE resource=?`)
+        .get(resource, resource) as { capacity: number; occupied: number } | undefined;
+      if (availability?.capacity === this.concurrency && availability.occupied >= this.concurrency) return undefined;
       this.db.exec('BEGIN IMMEDIATE'); transaction = true;
       const existing = this.db.prepare('SELECT capacity FROM inference_resources WHERE resource=?').get(resource);
       if (!existing) {
@@ -100,8 +107,9 @@ export class LocalInferenceCoordinator {
     const stopped = () => this.shutdown.signal.aborted || signal?.aborted;
     while (true) {
       if (stopped()) throw new Error(this.shutdown.signal.aborted ? 'LOCAL_COORDINATOR_CLOSED' : 'LOCAL_COORDINATOR_CANCELLED');
+      const claimStarted = performance.now();
       const slot = this.claim(key, owner);
-      if (slot !== undefined) return this.createLease(key, slot, owner, signal);
+      if (slot !== undefined) return this.createLease(key, slot, owner, claimStarted, signal);
       const remaining = deadline - performance.now();
       if (remaining <= 0) throw new Error('LOCAL_COORDINATOR_TIMEOUT');
       await new Promise<void>(resolve => {
@@ -119,10 +127,14 @@ export class LocalInferenceCoordinator {
     }
   }
 
-  private createLease(resource: string, slot: number, owner: string, caller?: AbortSignal): CoordinatedInferenceLease {
+  private createLease(resource: string, slot: number, owner: string, claimStarted: number, caller?: AbortSignal): CoordinatedInferenceLease {
     const controller = new AbortController();
     let ended = false;
     let timer: NodeJS.Timeout | undefined;
+    // Start before the database write. This is a conservative bound used only
+    // to decide how long a transient lock may be retried.
+    let confirmedUntil = claimStarted + this.leaseMs;
+    let nextRenewal = claimStarted + Math.floor(this.leaseMs / 3);
     const stop = (reason?: Error) => {
       if (ended) return;
       ended = true;
@@ -143,24 +155,51 @@ export class LocalInferenceCoordinator {
       // the slot until expiry so another process cannot immediately reuse it.
       // An explicit release before close still removes the owned row promptly.
     };
-    const renew = () => {
-      if (ended) return false;
+    const renew = (): 'owned' | 'busy' | 'lost' => {
+      if (ended) return 'lost';
+      const started = performance.now();
       try {
         const result = this.db.prepare(`UPDATE inference_leases SET expires_ms=${NOW}+? WHERE resource=? AND slot=? AND owner=? AND expires_ms>${NOW}`)
           .run(this.leaseMs, resource, slot, owner);
-        if (result.changes === 1) return true;
-      } catch { /* Fail closed on any inability to prove ownership. */ }
+        if (result.changes === 1) {
+          confirmedUntil = started + this.leaseMs;
+          nextRenewal = started + Math.floor(this.leaseMs / 3);
+          return 'owned';
+        }
+      } catch (error) {
+        if (busy(error) && performance.now() < confirmedUntil) {
+          nextRenewal = performance.now() + Math.min(25, Math.floor(this.leaseMs / 10));
+          return 'busy';
+        }
+      }
       stop(new Error('LOCAL_COORDINATOR_LEASE_LOST'));
-      return false;
+      return 'lost';
     };
     this.active.add(dispose);
-    timer = setInterval(renew, Math.floor(this.leaseMs / 3));
+    // Retry a transient lock promptly without extending the confirmed lease.
+    timer = setInterval(() => { if (performance.now() >= nextRenewal) renew(); }, Math.min(50, Math.floor(this.leaseMs / 3)));
     timer.unref();
     caller?.addEventListener('abort', cancel, { once: true });
     if (caller?.aborted) cancel();
     return {
       signal: controller.signal,
-      assertOwned: () => { if (!renew()) throw controller.signal.reason ?? new Error('LOCAL_COORDINATOR_LEASE_LOST'); },
+      assertOwned: () => {
+        const result = renew();
+        if (result === 'owned') return;
+        if (result === 'busy') {
+          // A reserved write lock can prevent renewal while still allowing a
+          // read. Require a fresh database proof before accepting ownership.
+          try {
+            const row = this.db.prepare(`SELECT 1 FROM inference_leases WHERE resource=? AND slot=? AND owner=? AND expires_ms>${NOW}`)
+              .get(resource, slot, owner);
+            if (row) return;
+          } catch (error) {
+            if (busy(error)) throw new Error('LOCAL_COORDINATOR_UNAVAILABLE');
+          }
+          stop(new Error('LOCAL_COORDINATOR_LEASE_LOST'));
+        }
+        throw controller.signal.reason ?? new Error('LOCAL_COORDINATOR_LEASE_LOST');
+      },
       release: () => {
         // A stale owner can never delete a replacement owner's lease.
         stop(new Error('LOCAL_COORDINATOR_RELEASED'));

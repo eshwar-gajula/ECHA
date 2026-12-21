@@ -11,7 +11,7 @@ import { ModelRegistry } from '../src/models.js';
 import { PersonalAgentBackgroundDaemon } from '../src/personal-agent-background-daemon.js';
 import { Store } from '../src/storage.js';
 
-const token = 'personal-agent-event-trigger-test-token-at-least-32-characters';
+const token = randomUUID();
 const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
 
 function triggerInput(options: Partial<{
@@ -40,6 +40,69 @@ function createFailure(store: Store, projectId: string, objective: string, nextS
   assert.equal(claim?.task.id, task.id);
   return store.transitionTask(projectId, task.id, claim!.task.revision, nextState);
 }
+
+test('notification settings reconcile pending fires without replaying suppressed notices', async () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Notification settings'), other = store.createProject('Other settings');
+    const agent = store.createPersonalAgent(project.id, { name: 'Monitor', goal: 'Review failures' });
+    const trigger = store.createPersonalAgentEventTrigger(project.id, agent.id, triggerInput(), 'settings').trigger;
+    createFailure(store, project.id, 'Failed source');
+    const owner = enableDaemon(store);
+    assert.equal(store.processPersonalAgentEventTriggers(owner), 1);
+    const app = createApi(store, token);
+    const url = `/v1/projects/${project.id}/personal-agents/${agent.id}/event-triggers/${trigger.id}`;
+    const patch = (path: string, body: unknown) => app.request(path, { method: 'PATCH', headers, body: JSON.stringify(body) });
+    const off = { notificationsEnabled: false, quietHours: null };
+    assert.equal((await patch(url.replace(project.id, other.id), off)).status, 404);
+    assert.equal((await patch(url, { ...off, extra: true })).status, 400);
+    assert.equal((await patch(url, { notificationsEnabled: true, quietHours: { start: '22:00', end: '07:00', timeZone: 'Mars/Olympus' } })).status, 400);
+    assert.equal((await patch(url, { notificationsEnabled: true, quietHours: { start: '07:00', end: '07:00', timeZone: 'UTC' } })).status, 400);
+    assert.equal((await patch(url, off)).status, 200);
+    assert.equal(store.listPersonalAgentTriggerFires(project.id, agent.id, trigger.id)?.fires[0]?.notificationState, 'suppressed');
+    assert.equal((await patch(url, { notificationsEnabled: true, quietHours: { start: '22:00', end: '07:00', timeZone: 'UTC' } })).status, 200);
+    assert.equal(store.listPersonalAgentTriggerFires(project.id, agent.id, trigger.id)?.fires[0]?.notificationState, 'suppressed');
+    const followUp = store.getTask(project.id, store.listPersonalAgentTriggerFires(project.id, agent.id, trigger.id)!.fires[0]!.taskId)!;
+    store.transitionTask(project.id, followUp.id, followUp.revision, 'cancelled');
+    createFailure(store, project.id, 'Second failed source');
+    assert.equal(store.processPersonalAgentEventTriggers(owner), 1);
+    assert.equal((await patch(url, { notificationsEnabled: true, quietHours: null })).status, 200);
+    const fires = store.listPersonalAgentTriggerFires(project.id, agent.id, trigger.id)!.fires;
+    assert.equal(fires[0]?.notificationState, 'pending');
+    assert.ok(fires[0]?.notificationDueAt);
+    assert.equal(fires[1]?.notificationState, 'suppressed');
+    store.disablePersonalAgentEventTrigger(project.id, agent.id, trigger.id);
+    assert.equal((await patch(url, off)).status, 409);
+    store.releasePersonalAgentDaemon(owner);
+  } finally { store.close(); }
+});
+
+test('trigger history is authenticated, scoped and paginated with source and follow-up links', async () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Trigger history'), other = store.createProject('Other');
+    const agent = store.createPersonalAgent(project.id, { name: 'Monitor', goal: 'Review failures' });
+    const trigger = store.createPersonalAgentEventTrigger(project.id, agent.id, triggerInput(), 'history').trigger;
+    for (let i = 0; i < 30; i++) createFailure(store, project.id, `Failed source ${i}`);
+    const owner = enableDaemon(store);
+    for (let i = 0; i < 10; i++) store.processPersonalAgentEventTriggers(owner);
+    const app = createApi(store, token);
+    const url = `/v1/projects/${project.id}/personal-agents/${agent.id}/event-triggers/${trigger.id}/fires`;
+    assert.equal((await app.request(url)).status, 401);
+    assert.equal((await app.request(url.replace(project.id, other.id), { headers })).status, 404);
+    assert.equal((await app.request(`${url}?before=0`, { headers })).status, 400);
+    assert.equal((await app.request(`${url}?before=1&before=2`, { headers })).status, 400);
+    const first = await (await app.request(url, { headers })).json() as { fires: Array<{ id: string; sourceSequence: number; sourceTaskId: string; taskId: string }>; nextBefore: number | null };
+    assert.equal(first.fires.length, 25);
+    assert.equal(first.nextBefore, first.fires[24]!.sourceSequence);
+    assert.ok(first.fires.every(fire => fire.sourceTaskId !== fire.taskId));
+    const second = await (await app.request(`${url}?before=${first.nextBefore}`, { headers })).json() as typeof first;
+    assert.equal(second.fires.length, 5);
+    assert.equal(second.nextBefore, null);
+    assert.equal(new Set([...first.fires, ...second.fires].map(fire => fire.id)).size, 30);
+    store.releasePersonalAgentDaemon(owner);
+  } finally { store.close(); }
+});
 
 test('event-trigger API is authenticated, project-scoped, idempotent, strict, and documented', async () => {
   const store = new Store(':memory:');

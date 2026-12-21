@@ -2927,6 +2927,19 @@ export class Store {
     });
   }
 
+  listPersonalAgentScheduleOccurrences(projectId: string, agentId: string, scheduleId: string, before?: string) {
+    if (!this.getPersonalAgentScheduleRow(projectId, agentId, scheduleId)) return undefined;
+    if (before !== undefined && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(before)) throw new Error('INVALID_OCCURRENCE_CURSOR');
+    const rows = this.db.prepare(`SELECT id,local_datetime AS localDateTime,due_at AS dueAt,state,task_id AS taskId,
+      coalesced_count AS coalescedCount,coalesced_through_local_datetime AS coalescedThroughLocalDateTime,created_at AS createdAt
+      FROM personal_agent_schedule_occurrences WHERE project_id=? AND schedule_id=? AND (? IS NULL OR occurrence_key<?)
+      ORDER BY occurrence_key DESC LIMIT 26`).all(projectId, scheduleId, before ?? null, before ?? null) as Array<{
+        id: string; localDateTime: string; dueAt: string | null; state: 'promoted' | 'skipped'; taskId: string | null;
+        coalescedCount: number; coalescedThroughLocalDateTime: string | null; createdAt: string;
+      }>;
+    return { occurrences: rows.slice(0, 25), nextBefore: rows.length > 25 ? rows[24]!.localDateTime : null };
+  }
+
   listPersonalAgentSchedules(projectId: string, agentId: string, limit = 100):
     { schedules: PersonalAgentSchedule[]; truncated: boolean } | undefined {
     if (!this.getPersonalAgent(projectId, agentId)) return undefined;
@@ -3196,6 +3209,47 @@ export class Store {
       if (!row) throw new Error('PERSONAL_AGENT_EVENT_TRIGGER_CORRUPT');
       return { trigger: this.personalAgentEventTriggerFromRow(row), created: true };
     });
+  }
+
+  updatePersonalAgentTriggerNotifications(projectId: string, agentId: string, triggerId: string, input: { notificationsEnabled: boolean; quietHours: QuietHours | null }) {
+    if (input.quietHours) notificationAvailableAt(new Date().toISOString(), input.quietHours);
+    return this.transaction(() => {
+      const row = this.getPersonalAgentEventTriggerRow(projectId, agentId, triggerId);
+      if (!row) return undefined;
+      if (row.state !== 'enabled') throw new Error('PERSONAL_AGENT_TRIGGER_DISABLED');
+      const now = new Date().toISOString();
+      const quiet = input.quietHours;
+      this.db.prepare(`UPDATE personal_agent_event_triggers SET notifications_enabled=?,quiet_hours_start=?,quiet_hours_end=?,time_zone=?,updated_at=?
+        WHERE project_id=? AND agent_id=? AND id=? AND state='enabled'`).run(input.notificationsEnabled ? 1 : 0,
+          quiet?.start ?? null, quiet?.end ?? null, quiet?.timeZone ?? null, now, projectId, agentId, triggerId);
+      if (!input.notificationsEnabled) {
+        this.db.prepare(`UPDATE personal_agent_trigger_fires SET notification_state='suppressed',notification_due_at=NULL,updated_at=?
+          WHERE project_id=? AND trigger_id=? AND notification_state='pending'`).run(now, projectId, triggerId);
+      } else {
+        const due = notificationAvailableAt(now, quiet);
+        this.db.prepare(`UPDATE personal_agent_trigger_fires SET notification_due_at=?,updated_at=?
+          WHERE project_id=? AND trigger_id=? AND notification_state='pending'`).run(due, now, projectId, triggerId);
+      }
+      this.event(projectId, 'personal-agent.trigger-notifications-updated', { triggerId, agentId, notificationsEnabled: input.notificationsEnabled });
+      return this.personalAgentEventTriggerFromRow(this.getPersonalAgentEventTriggerRow(projectId, agentId, triggerId)!);
+    });
+  }
+
+  listPersonalAgentTriggerFires(projectId: string, agentId: string, triggerId: string, before?: number) {
+    if (!this.getPersonalAgentEventTriggerRow(projectId, agentId, triggerId)) return undefined;
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new Error('INVALID_TRIGGER_CURSOR');
+    const rows = this.db.prepare(`SELECT f.id,f.source_sequence AS sourceSequence,f.source_event_type AS sourceEventType,
+      f.source_task_id AS sourceTaskId,f.task_id AS taskId,f.notification_state AS notificationState,
+      f.notification_due_at AS notificationDueAt,f.created_at AS createdAt FROM personal_agent_trigger_fires f
+      JOIN tasks t ON t.project_id=f.project_id AND t.id=f.source_task_id
+      WHERE f.project_id=? AND f.trigger_id=? AND (? IS NULL OR f.source_sequence<?)
+      AND NOT EXISTS(SELECT 1 FROM conversation_tasks ct JOIN conversations c ON c.id=ct.conversation_id
+        WHERE ct.task_id IN (f.source_task_id,f.task_id) AND (c.is_temporary=1 OR c.deleted_at IS NOT NULL))
+      ORDER BY f.source_sequence DESC LIMIT 26`).all(projectId, triggerId, before ?? null, before ?? null) as Array<{
+        id: string; sourceSequence: number; sourceEventType: 'task.failed' | 'task.blocked'; sourceTaskId: string; taskId: string;
+        notificationState: 'disabled' | 'pending' | 'delivered' | 'suppressed'; notificationDueAt: string | null; createdAt: string;
+      }>;
+    return { fires: rows.slice(0, 25), nextBefore: rows.length > 25 ? rows[24]!.sourceSequence : null };
   }
 
   listPersonalAgentEventTriggers(projectId: string, agentId: string, limit = 100):

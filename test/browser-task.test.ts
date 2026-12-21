@@ -1574,9 +1574,16 @@ test('one reviewed link opens the exact main-frame destination and loads same-or
   }
 });
 
-test('installed browser streams one reviewed bounded file into an authenticated one-use save handoff', {
+for (const uncertainDispatch of [false, true]) test(`installed browser streams one reviewed bounded file into an authenticated one-use save handoff${uncertainDispatch ? ' after a lost dispatch reply' : ''}`, {
   skip: !executable && 'Chrome or Edge executable unavailable', timeout: 45_000
-}, async () => {
+}, async t => {
+  if (uncertainDispatch) {
+    const original = BrowserElementObserver.prototype.downloadReviewedLink;
+    t.mock.method(BrowserElementObserver.prototype, 'downloadReviewedLink', async function(this: BrowserElementObserver, ...args: Parameters<typeof original>) {
+      const result = await original.apply(this, args);
+      return result.status === 'dispatched' ? { status: 'uncertain' as const } : result;
+    });
+  }
   const secretMarker = 'ECHA_BROWSER_DOWNLOAD_PRIVATE_CONTENT';
   const fileBytes = Buffer.from(`%PDF-1.7\n${secretMarker}\n`, 'ascii');
   const page = '<!doctype html><title>Local download fixture</title><a id="report-download" href="/report.pdf">Download report</a>';
@@ -1719,7 +1726,8 @@ test('installed browser stops an over-limit response at the reviewed byte cap an
     });
     assert.equal(response.status, 200);
     const result = await response.json() as { state: string; evidence?: string; browserDownload?: unknown };
-    assert.equal(result.state, 'blocked');
+    assert.equal(result.state, 'blocked', JSON.stringify({ evidence: result.evidence,
+      providerCalls, effects: store.db.prepare("SELECT state FROM tool_effects WHERE tool_id='browser.downloadFile'").all() }));
     assert.match(result.evidence ?? '', /outcome is uncertain/u);
     assert.equal(result.browserDownload, undefined);
     assert.equal(providerCalls, 0, 'the rejected file never reaches the model');
@@ -1791,8 +1799,9 @@ test('installed browser rejects a truncated response whose PDF prefix is otherwi
       } })
     });
     assert.equal(response.status, 200);
-    const result = await response.json() as { state: string; browserDownload?: unknown };
-    assert.equal(result.state, 'blocked');
+    const result = await response.json() as { state: string; evidence?: string; browserDownload?: unknown };
+    assert.equal(result.state, 'blocked', JSON.stringify({ evidence: result.evidence, downloadRequests, providerCalls,
+      effects: store.db.prepare("SELECT state FROM tool_effects WHERE tool_id='browser.downloadFile'").all() }));
     assert.equal(result.browserDownload, undefined);
     assert.equal(downloadRequests, 1);
     assert.equal(providerCalls, 0, 'the invalid partial transfer never reaches inference');
@@ -1874,13 +1883,18 @@ test('cancelling during an installed-browser download stream closes it and preve
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('download stream did not start')), 15_000);
       streamStarted.then(() => { clearTimeout(timer); resolve(); }, error => { clearTimeout(timer); reject(error); });
+      void running.then(async response => {
+        const result = await response.clone().json() as { state?: string; evidence?: string };
+        throw new Error(`download ended before stream started: ${result.state ?? 'unknown'} ${result.evidence ?? ''}`);
+      }).catch(error => { clearTimeout(timer); reject(error); });
     });
     await new Promise(resolve => setTimeout(resolve, 150));
     controller.abort(new Error('cancel during reviewed download stream'));
     const response = await running;
     assert.equal(response.status, 200);
-    const result = await response.json() as { state: string; browserDownload?: unknown };
-    assert.equal(result.state, 'blocked');
+    const result = await response.json() as { state: string; evidence?: string; browserDownload?: unknown };
+    assert.equal(result.state, 'blocked', JSON.stringify({ evidence: result.evidence, downloadRequests, providerCalls,
+      effects: store.db.prepare("SELECT state FROM tool_effects WHERE tool_id='browser.downloadFile'").all() }));
     assert.equal(result.browserDownload, undefined, 'no receipt is issued for a cancelled transfer');
     assert.equal(downloadRequests, 1, 'the approved link is requested once');
     assert.equal(providerCalls, 0, 'the partial file never reaches model inference');

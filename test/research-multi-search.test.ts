@@ -105,3 +105,12 @@ test('multi-query search respects cancellation before sending any requests', asy
   }, controller.signal));
   assert.equal(calls, 0);
 });
+
+test('multi-search validates every query before disclosing any of them', async () => {
+  let calls = 0;
+  await assert.rejects(searchResearchQueries('project', ['safe', 'hidden\u202eorder'], true, {
+    origin: 'http://127.0.0.1:1234', projectPrivacy: () => 'cloud-assisted',
+    fetch: async () => { calls++; return Response.json({ results: [] }); }
+  }), /QUERY_INVALID/u);
+  assert.equal(calls, 0);
+});

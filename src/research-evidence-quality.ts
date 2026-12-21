@@ -87,13 +87,17 @@ export function assessResearchEvidence(input: readonly EvidenceSource[], now = D
     // Different values may reflect differing dates or conditions, so flag for review.
     for (const [index, line] of source.passage.split(/\r\n|[\r\n]/u).slice(0, 100).entries()) {
       if (line.length > 180) continue;
-      const match = /^\s*([\p{L}][\p{L}\p{N} -]{2,70}?)\s*(?:\s+(?:is|was|equals)\s+|\s*[:=]\s*)(-?\d{1,9}(?:\.\d{1,6})?)\s*(%|milliseconds?|ms|seconds?|s|percent|bytes?|GiB|MiB|KiB|GB|MB|KB|USD)?\s*[.!]?\s*$/iu.exec(line);
+      const match = /^\s*([\p{L}][\p{L}\p{N} -]{2,70}?)\s*(?:\s+(is|was|equals)\s+|\s*[:=]\s*)(-?\d{1,9}(?:\.\d{1,6})?)\s*(%|milliseconds?|ms|seconds?|s|percent|bytes?|GiB|MiB|KiB|GB|MB|KB|USD)?\s*[.!]?\s*$/iu.exec(line);
       if (!match) continue;
       const subject = match[1]!.trim().toLocaleLowerCase('en-US').replace(/\s+/gu, ' ');
-      const quantity = normalizeResearchQuantity(match[2]!, match[3] ?? '');
+      // Conditional statements and historical measurements are not directly
+      // comparable with an unconditional present measurement.
+      if (/^(?:if|when|unless|assuming|suppose|formerly|previously)\b/u.test(subject)) continue;
+      const tense = match[2]?.toLowerCase() === 'was' ? 'past' : 'present';
+      const quantity = normalizeResearchQuantity(match[3]!, match[4] ?? '');
       if (!quantity) continue;
       const { unit, value } = quantity;
-      const key = JSON.stringify([subject, unit]);
+      const key = JSON.stringify([subject, unit, tense]);
       const entry = claims.get(key) ?? { subject, unit, statements: [] };
       if (!entry.statements.some(s => s.sourceId === source.sourceId && s.value === value)) {
         const startLine = (source.startLine ?? 1) + index;

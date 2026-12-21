@@ -75,7 +75,9 @@ function matchesSourceIdentity(node: object, sourceUrl: string): boolean {
     }
     return [];
   });
-  if (!identifiers.length) return true;
+  // A graph can contain related articles without identifiers. When fetching a
+  // particular page, an unbound node cannot establish that page's date.
+  if (!identifiers.length) return false;
   try {
     const expected = new URL(sourceUrl);
     return identifiers.every(identifier => {

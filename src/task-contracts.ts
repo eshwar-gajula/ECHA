@@ -130,6 +130,8 @@ export const createPersonalAgentEventTriggerSchema = Type.Object({
   quietHours: quietHoursInputSchema
 }, { additionalProperties: false });
 export type CreatePersonalAgentEventTriggerInput = Static<typeof createPersonalAgentEventTriggerSchema>;
+export const personalAgentTriggerNotificationsSchema = Type.Object({ notificationsEnabled: Type.Boolean(), quietHours: quietHoursInputSchema }, { additionalProperties: false });
+export type PersonalAgentTriggerNotifications = Static<typeof personalAgentTriggerNotificationsSchema>;
 export const createPersonalAgentScheduleSchema = Type.Object({
   objective: nonblank(MAX_TASK_OBJECTIVE_LENGTH),
   localDateTime: Type.String({ minLength: 16, maxLength: 16, pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$' }),
@@ -393,6 +395,19 @@ const personalAgentSchedule = Type.Object({
 }, { additionalProperties: false });
 const personalAgentScheduleList = Type.Object({
   schedules: Type.Array(personalAgentSchedule, { maxItems: 200 }), truncated: Type.Boolean()
+}, { additionalProperties: false });
+export const personalAgentScheduleOccurrenceList = Type.Object({
+  occurrences: Type.Array(Type.Object({ id: text, localDateTime: text, dueAt: nullableText,
+    state: Type.Union([Type.Literal('promoted'), Type.Literal('skipped')]), taskId: nullableText,
+    coalescedCount: Type.Integer({ minimum: 0 }), coalescedThroughLocalDateTime: nullableText, createdAt: text
+  }, { additionalProperties: false }), { maxItems: 25 }), nextBefore: nullableText
+}, { additionalProperties: false });
+export const personalAgentTriggerFireList = Type.Object({
+  fires: Type.Array(Type.Object({ id: text, sourceSequence: Type.Integer({ minimum: 1 }),
+    sourceEventType: Type.Union([Type.Literal('task.failed'), Type.Literal('task.blocked')]), sourceTaskId: text, taskId: text,
+    notificationState: Type.Union(['disabled', 'pending', 'delivered', 'suppressed'].map(value => Type.Literal(value))),
+    notificationDueAt: nullableText, createdAt: text
+  }, { additionalProperties: false }), { maxItems: 25 }), nextBefore: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()])
 }, { additionalProperties: false });
 const personalAgentEventTrigger = Type.Object({
   id: text, projectId: text, agentId: text,
@@ -1216,6 +1231,12 @@ export function generateGatewayOpenApi() {
         delete: { operationId: 'disablePersonalAgentSchedule', description: 'Disables a scheduled one-time or recurring schedule. Already created occurrence tasks and their history remain available; manage queued tasks in task history.',
           responses: { 200: response('Disabled personal-agent schedule', Type.Object({ schedule: personalAgentSchedule })), ...errors(404, 409) } }
       },
+      [`${root}/personal-agents/{agentId}/schedules/{scheduleId}/occurrences`]: {
+        parameters: [...projectParams, pathParameter('agentId'), pathParameter('scheduleId')],
+        get: { operationId: 'listPersonalAgentScheduleOccurrences', parameters: [{ name: 'before', in: 'query', required: false,
+          schema: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$' }) }],
+          responses: { 200: response('Recent recorded schedule occurrences with an exclusive continuation cursor', personalAgentScheduleOccurrenceList), ...errors(400, 404) } }
+      },
       [`${root}/personal-agents/{agentId}/event-triggers`]: {
         parameters: [...projectParams, pathParameter('agentId')],
         get: { operationId: 'listPersonalAgentEventTriggers', responses: {
@@ -1229,8 +1250,16 @@ export function generateGatewayOpenApi() {
             ...errors(400, 404, 409, 413)
           } }
       },
+      [`${root}/personal-agents/{agentId}/event-triggers/{triggerId}/fires`]: {
+        parameters: [...projectParams, pathParameter('agentId'), pathParameter('triggerId')],
+        get: { operationId: 'listPersonalAgentTriggerFires', parameters: [{ name: 'before', in: 'query', required: false,
+          schema: Type.Integer({ minimum: 1 }) }], responses: {
+          200: response('Project-scoped trigger firing history, excluding temporary and deleted conversations', personalAgentTriggerFireList), ...errors(400, 404) } }
+      },
       [`${root}/personal-agents/{agentId}/event-triggers/{triggerId}`]: {
         parameters: [...projectParams, pathParameter('agentId'), pathParameter('triggerId')],
+        patch: { operationId: 'updatePersonalAgentTriggerNotifications', description: 'Changes notification settings for an enabled trigger. Suppressed notifications are never replayed.',
+          requestBody: jsonBody(personalAgentTriggerNotificationsSchema), responses: { 200: response('Updated trigger', Type.Object({ trigger: personalAgentEventTrigger })), ...errors(400, 404, 409) } },
         delete: { operationId: 'revokePersonalAgentEventTrigger', description: 'Immediately revokes a trigger, suppresses pending notifications, cancels unstarted triggered tasks and removes their background authorization.',
           responses: { 200: response('Revoked personal-agent event trigger', Type.Object({ trigger: personalAgentEventTrigger, cancellationRequested: Type.Boolean() })), ...errors(404) } }
       },

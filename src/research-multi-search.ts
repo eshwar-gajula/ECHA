@@ -2,6 +2,7 @@ import { Type } from 'typebox';
 import { searchSearxng, type ResearchSearchResult, type SearxResearchOptions } from './searxng-research.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import { researchSourceOrigin } from './research-source-origin.js';
+import { hasUnsafeResearchText } from './research-review-context.js';
 
 export const researchMultiSearchInput = Type.Object({
   queries: Type.Array(Type.String({ minLength: 1, maxLength: 300 }), { minItems: 1, maxItems: 4 }),
@@ -47,7 +48,7 @@ export async function searchResearchQueries(projectId: string, input: readonly s
   if (options.projectPrivacy(projectId) !== 'cloud-assisted') throw new Error('RESEARCH_PRIVACY_DENIED');
   if (!Array.isArray(input) || input.length < 1 || input.length > 4 || input.some(query =>
     typeof query !== 'string' || !query.trim() || query.length > 300 ||
-    /[\u0000-\u001f\u007f]/u.test(query) || containsLikelySecretContent(query))) throw new Error('RESEARCH_SEARCH_QUERY_INVALID');
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(query) || hasUnsafeResearchText(query) || containsLikelySecretContent(query))) throw new Error('RESEARCH_SEARCH_QUERY_INVALID');
   const queries = input.map(query => query.trim());
   if (new Set(queries.map(query => query.normalize('NFKC').toLocaleLowerCase('en-US'))).size !== queries.length)
     throw new Error('RESEARCH_SEARCH_QUERY_INVALID');

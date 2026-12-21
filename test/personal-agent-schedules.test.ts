@@ -40,6 +40,37 @@ function setDueAt(store: Store, scheduleId: string, dueAt: string): void {
   store.db.prepare("UPDATE personal_agent_schedules SET due_at=? WHERE id=? AND state='scheduled'").run(dueAt, scheduleId);
 }
 
+test('schedule occurrence history is authenticated, scoped, bounded and cursor paginated', async () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('History project'), other = store.createProject('Other project');
+    const agent = store.createPersonalAgent(project.id, { name: 'History helper', goal: 'Inspect scheduled work' });
+    const schedule = store.createPersonalAgentSchedule(project.id, agent.id, input({ localDateTime: '2026-06-01T09:00' }), 'history').schedule;
+    const insert = store.db.prepare(`INSERT INTO personal_agent_schedule_occurrences
+      (id,project_id,schedule_id,occurrence_key,local_datetime,due_at,state,task_id,coalesced_count,coalesced_through_local_datetime,created_at)
+      VALUES(?,?,?,?,?,?, 'skipped',NULL,?,?,?)`);
+    for (let i = 0; i < 30; i++) {
+      const local = new Date(Date.UTC(2026, 5, i + 1, 9)).toISOString().slice(0, 16);
+      insert.run(randomUUID(), project.id, schedule.id, local, local, null, i === 0 ? 2 : 0,
+        i === 0 ? '2026-06-03T09:00' : null, '2026-07-01T00:00:00.000Z');
+    }
+    const app = createApi(store, token);
+    const url = `/v1/projects/${project.id}/personal-agents/${agent.id}/schedules/${schedule.id}/occurrences`;
+    assert.equal((await app.request(url)).status, 401);
+    assert.equal((await app.request(url.replace(project.id, other.id), { headers })).status, 404);
+    assert.equal((await app.request(`${url}?before=bad`, { headers })).status, 400);
+    assert.equal((await app.request(`${url}?before=2026-06-01T09:00&before=2026-06-02T09:00`, { headers })).status, 400);
+    const first = await (await app.request(url, { headers })).json() as { occurrences: Array<{ id: string; localDateTime: string; coalescedCount: number }>; nextBefore: string | null };
+    assert.equal(first.occurrences.length, 25);
+    assert.equal(first.nextBefore, first.occurrences[24]!.localDateTime);
+    const second = await (await app.request(`${url}?before=${encodeURIComponent(first.nextBefore!)}`, { headers })).json() as typeof first;
+    assert.equal(second.occurrences.length, 5);
+    assert.equal(second.nextBefore, null);
+    assert.equal(second.occurrences[4]!.coalescedCount, 2);
+    assert.equal(new Set([...first.occurrences, ...second.occurrences].map(row => row.id)).size, 30);
+  } finally { store.close(); }
+});
+
 test('a corrupt persisted schedule is disabled without rolling back healthy due work', () => {
   const store = new Store(':memory:');
   try {

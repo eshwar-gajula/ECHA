@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { createApi, TaskState } from '../api';
 import { describeCommitObservation } from '../lib/git-commit-reconciliation';
 import { WorkspaceGitWorktrees } from './workspace-git-worktrees';
 import { WorkspaceGitDivergence } from './workspace-git-divergence';
 import { WorkspaceGitLocalFetch } from './workspace-git-local-fetch';
+
+const GitDiffView = lazy(() => import('./monaco-editor-view').then(module => ({ default: module.MonacoDiffView })));
 
 type WorkspaceGitPanelProps = {
   client: ReturnType<typeof createApi>; projectId: string; taskId: string | null; taskState: TaskState | null; scopeGeneration: number;
@@ -32,6 +34,10 @@ function WorkspaceGitPanelContent({ client, projectId, taskId, taskState, scopeG
   const consumed = useRef(false);
   const [observation, setObservation] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [reviewPath, setReviewPath] = useState<string | null>(null);
+  const review = useQuery({ queryKey: ['workspace-git-status-review', projectId, taskId, scopeGeneration, reviewPath],
+    queryFn: ({ signal }) => client.workspaceGitDiff(projectId, taskId!, reviewPath!, signal),
+    enabled: enabled && !!reviewPath, retry: false, gcTime: 0, staleTime: 0, refetchOnWindowFocus: false });
   const approve = useMutation({ mutationFn: () => {
     if (!preparation.data) throw new Error('PREPARATION_REQUIRED');
     return client.approveWorkspaceGitCommit(projectId, taskId!, ids, preparation.data.fingerprint, message.trim());
@@ -76,7 +82,23 @@ function WorkspaceGitPanelContent({ client, projectId, taskId, taskState, scopeG
       <p>{status.data.conflicts > 0 ? `${status.data.conflicts} merge conflict(s) need attention.` : 'No merge conflicts reported.'}</p>
       {status.data.entries.length ? <ul className="developer-file-results">{status.data.entries.map(entry => <li key={entry.path}>
         <code>{entry.path}</code> <span> · Index {entry.index.trim() || 'clean'} · Working tree {entry.working.trim() || 'clean'}{entry.conflict ? ' · Conflict' : ''}</span>
+        {!entry.conflict && <>{' '}<button type="button" className="activity-secondary-button" aria-pressed={reviewPath === entry.path}
+          onClick={() => setReviewPath(reviewPath === entry.path ? null : entry.path)}>Review file diff</button></>}
       </li>)}</ul> : <p>No visible changed files.</p>}
+      {reviewPath && <section aria-label="Working tree file review">
+        <h3>File review · {reviewPath}</h3>
+        <button type="button" className="activity-secondary-button" onClick={() => void review.refetch()} disabled={review.isFetching}>Refresh file diff</button>{' '}
+        <button type="button" className="activity-secondary-button" onClick={() => setReviewPath(null)}>Close file diff</button>
+        {review.isPending && <p role="status">Loading verified file comparison…</p>}
+        {review.isError && <p role="alert">The file comparison is unavailable, private, or changed. Refresh the status and review again.</p>}
+        {review.data && review.data.path === reviewPath && <>
+          <p role="status">{review.data.modifiedSha256 === null ? 'Deleted file compared with committed HEAD' :
+            review.data.tracked ? 'Saved workspace file compared with committed HEAD' : 'Untracked file compared with an empty original'}</p>
+          <div className="developer-monaco-shell"><Suspense fallback={<p role="status">Loading comparison editor…</p>}>
+            <GitDiffView path={review.data.path} original={review.data.original} modified={review.data.modified} />
+          </Suspense></div>
+        </>}
+      </section>}
       {status.data.hiddenEntries > 0 && <p>{status.data.hiddenEntries} private or excess entries withheld.</p>}
     </>}
     {enabled && <WorkspaceGitHistory client={client} projectId={projectId} taskId={taskId!} />}

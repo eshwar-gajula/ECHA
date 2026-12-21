@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, countProjectInstructionCodePoints, isProjectInstructionWithinLimit, MAX_PROJECT_INSTRUCTIONS_CHARACTERS, truncateProjectInstructionCodePoints, type ProjectInstructions } from '../api';
 import { Button } from './button';
+import { mergeArtifactDraft as mergeIndependentEdits } from './artifact-merge';
 
 export type ProjectInstructionsEditorProps = {
   projectId: string;
@@ -102,13 +103,28 @@ export function ProjectInstructionsEditor({ projectId, value, loading = false, l
     }
   }
 
-  async function reloadLatest(keepDraft = false) {
+  async function reloadLatest(keepDraft = false, merge = false) {
     setReloading(true);
     setSaveError('');
     setSaved(false);
     setRecoveryNotice('');
     try {
       const latest = await onReload(projectId);
+      if (merge && base) {
+        const combined = mergeIndependentEdits(base.instructions, draft, latest.instructions);
+        if (combined === null || !isProjectInstructionWithinLimit(combined)) {
+          setSaveError(combined === null ? 'These changes overlap. Your draft is preserved; review the latest revision and resolve them manually.'
+            : 'The merged instructions exceed the character limit. Your draft is preserved for manual review.');
+          setReviewedLatest(latest);
+          return;
+        }
+        setBase(latest); setDraft(combined);
+        onDirtyChange(projectId, combined !== latest.instructions);
+        setReviewedLatest(latest); setConflict(false);
+        setRecoveryNotice('Separate changes merged. Review the instructions before saving.');
+        focusDraftAfterRecovery.current = true;
+        return;
+      }
       const recovered = rebaseProjectInstructions(keepDraft ? draft : latest.instructions, latest);
       setBase(recovered.base);
       setDraft(recovered.draft);
@@ -153,6 +169,7 @@ export function ProjectInstructionsEditor({ projectId, value, loading = false, l
               {reloading ? 'Reloading…' : 'Reload latest'}
             </Button>
             <Button variant="outline" size="sm" type="button" onClick={() => void reloadLatest(true)} disabled={reloading || saving}>Keep draft and load latest</Button>
+            <Button variant="outline" size="sm" type="button" onClick={() => void reloadLatest(true, true)} disabled={reloading || saving}>Merge separate changes</Button>
           </div>
         </div>}
         {recoveryNotice && <p className="project-instructions-status" role="status">{recoveryNotice}</p>}

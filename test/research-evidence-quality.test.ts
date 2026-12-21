@@ -76,6 +76,19 @@ test('numeric evidence preserves original line offsets and exact source versions
   assert.throws(() => assessResearchEvidence([source('1', '', { startLine: 0 })], now));
 });
 
+test('separates historical measurements from current values and skips conditional statements', () => {
+  const result = assessResearchEvidence([
+    source('1', 'Latency was 24 ms.\nIf latency is 80 ms.\nCapacity was 1 GB.'),
+    source('2', 'Latency is 30 ms.\nIf latency is 90 ms.\nCapacity: 2 GB.')
+  ], now);
+  assert.deepEqual(result.disagreements, []);
+  const comparable = assessResearchEvidence([
+    source('1', 'Latency was 24 ms.\nCapacity equals 1 GB.'),
+    source('2', 'Latency was 30 ms.\nCapacity: 2 GB.')
+  ], now);
+  assert.deepEqual(comparable.disagreements.map(({ subject }) => subject), ['latency', 'capacity']);
+});
+
 test('rejects invalid evidence and ignores impossible or future publication dates', () => {
   assert.throws(() => assessResearchEvidence([source('1', ''), source('1', '')], now), /INVALID_RESEARCH_EVIDENCE/u);
   assert.throws(() => assessResearchEvidence([source('1', '', { location: { kind: 'https', url: 'http://127.0.0.1/' } })], now));

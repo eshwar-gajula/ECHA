@@ -130,6 +130,17 @@ export class RemoteResearchStore {
         bytes: row.bytes, modifiedAt: row.modifiedAt ?? row.fetchedAt, indexedAt: row.fetchedAt,
         startLine, endLine, excerpt: lines[score.lineIndex]!.slice(0, 1000) } });
     }
-    return ranked.sort((a, b) => compareResearchPassageRanks(a.score, b.score)).slice(0, limit).map(item => item.result);
+    // Multiple URLs can publish identical saved bytes. Count each content
+    // version once so copies cannot displace independent evidence. Stable sort
+    // retains the newest saved representative when scores tie.
+    const seen = new Set<string>();
+    const results: KnowledgeSearchResult[] = [];
+    for (const { result } of ranked.sort((a, b) => compareResearchPassageRanks(a.score, b.score))) {
+      if (seen.has(result.sha256)) continue;
+      seen.add(result.sha256);
+      results.push(result);
+      if (results.length === limit) break;
+    }
+    return results;
   }
 }

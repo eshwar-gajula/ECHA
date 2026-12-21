@@ -8,6 +8,7 @@ import type { NativeWorkspaceAddon, NativeWorkspaceRoot } from './native-workspa
 import { assertWorkspaceDirectoryIdentity, type WorkspaceDirectoryIdentity } from './workspace-boundary.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import { resolveWorkspaceGit } from './workspace-git-executable.js';
+import { inspectWorkspaceGit } from './workspace-git-status.js';
 
 const executeFile = promisify(execFile);
 
@@ -63,7 +64,19 @@ export async function assertDirectGitMetadata(identity: WorkspaceDirectoryIdenti
 export async function readWorkspaceGitDiff(identity: WorkspaceDirectoryIdentity, capability: NativeWorkspaceRoot,
   addon: NativeWorkspaceAddon, suppliedPath: string, signal: AbortSignal) {
   const path = validateWorkspaceBrowserPath(identity, suppliedPath, false);
-  const current = await readWorkspaceFile(identity, capability, addon, path, signal);
+  let current: Awaited<ReturnType<typeof readWorkspaceFile>> | null;
+  try { current = await readWorkspaceFile(identity, capability, addon, path, signal); }
+  catch (error) {
+    signal.throwIfAborted();
+    const missing = await lstat(join(identity.path, ...path.split('/'))).then(() => false, problem =>
+      (problem as NodeJS.ErrnoException).code === 'ENOENT');
+    if (!missing) throw error;
+    // A missing file cannot be opened by the browser. Only expose the committed
+    // blob when Git independently confirms a non-conflicted deletion.
+    const status = await inspectWorkspaceGit(identity, signal);
+    if (!status.entries.some(entry => entry.path === path && !entry.conflict && (entry.index === 'D' || entry.working === 'D'))) throw error;
+    current = null;
+  }
   await assertDirectGitMetadata(identity, signal);
   const executable = await resolveWorkspaceGit(identity.path, signal);
   const git = async (args: string[]) => {
@@ -98,8 +111,18 @@ export async function readWorkspaceGitDiff(identity: WorkspaceDirectoryIdentity,
   const verifyCurrent = async () => {
     await assertDirectGitMetadata(identity, signal);
     const liveHead = (await git(['rev-parse', '--verify', 'HEAD'])).toString('utf8').trim();
-    const live = await readWorkspaceFile(identity, capability, addon, path, signal);
-    if (liveHead !== head || live.sha256 !== current.sha256) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
+    if (current) {
+      const live = await readWorkspaceFile(identity, capability, addon, path, signal);
+      if (live.sha256 !== current.sha256) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
+    } else {
+      const status = await inspectWorkspaceGit(identity, signal);
+      if (!status.entries.some(entry => entry.path === path && !entry.conflict && (entry.index === 'D' || entry.working === 'D'))) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
+      // A staged deletion can coexist with a recreated working file.
+      const missing = await lstat(join(identity.path, ...path.split('/'))).then(() => false, problem =>
+        (problem as NodeJS.ErrnoException).code === 'ENOENT');
+      if (!missing) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
+    }
+    if (liveHead !== head) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
     await assertWorkspaceDirectoryIdentity(identity);
   };
   let record: string;
@@ -107,6 +130,7 @@ export async function readWorkspaceGitDiff(identity: WorkspaceDirectoryIdentity,
   catch { throw new Error('WORKSPACE_GIT_UNAVAILABLE'); }
   const match = /^(100644|100755) blob ([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)\0$/u.exec(record);
   if (tree.byteLength === 0) {
+    if (!current) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
     await verifyCurrent();
     return { path, original: '', modified: current.text, originalSha256: null, modifiedSha256: current.sha256, tracked: false };
   }
@@ -121,6 +145,6 @@ export async function readWorkspaceGitDiff(identity: WorkspaceDirectoryIdentity,
   catch { throw new Error('WORKSPACE_FILE_NOT_UTF8'); }
   if (containsLikelySecretContent(original)) throw new Error('WORKSPACE_PRIVATE_CONTENT_BLOCKED');
   await verifyCurrent();
-  return { path, original, modified: current.text, originalSha256: createHash('sha256').update(bytes).digest('hex'),
-    modifiedSha256: current.sha256, tracked: true };
+  return { path, original, modified: current?.text ?? '', originalSha256: createHash('sha256').update(bytes).digest('hex'),
+    modifiedSha256: current?.sha256 ?? null, tracked: true };
 }

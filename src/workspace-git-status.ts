@@ -72,12 +72,17 @@ export async function inspectWorkspaceGit(identity: WorkspaceDirectoryIdentity, 
   // Ignore submodule worktree dirt while retaining staged gitlink changes.
   // `all` also hides staged gitlinks and can make a dirty index appear clean.
   const status = parseWorkspaceGitStatus(await git(['-c', 'status.submoduleSummary=false', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=dirty']));
-  const branch = (await git(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '')).trim();
+  // --short is ambiguous when a tag and branch share a name. Git may return
+  // "heads/main" for refs/heads/main in that case, breaking approval binding.
+  const ref = (await git(['symbolic-ref', '--quiet', 'HEAD']).catch(() => '')).trim();
+  const branch = ref.startsWith('refs/heads/') ? ref.slice(11) : '';
   const head = (await git(['rev-parse', '--verify', 'HEAD']).catch(() => '')).trim();
-  const branches = (await git(['for-each-ref', '--count=128', '--format=%(refname:short)', 'refs/heads/'])).split(/\r?\n/u).filter(safeRef);
+  const branches = (await git(['for-each-ref', '--count=128', '--format=%(refname)', 'refs/heads/']))
+    .split(/\r?\n/u).filter(ref => ref.startsWith('refs/heads/')).map(ref => ref.slice(11)).filter(safeRef);
   const worktrees = (await git(['worktree', 'list', '--porcelain', '-z'])).split('\0').filter(value => value.startsWith('worktree '));
   await assertDirectGitMetadata(identity, signal);
   await assertWorkspaceDirectoryIdentity(identity);
+  signal.throwIfAborted();
   return { ...status, branch: safeRef(branch) ? branch : null, head: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head) ? head : null,
     branches, worktreeCount: worktrees.length };
 }

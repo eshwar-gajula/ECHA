@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -74,6 +75,18 @@ test('research plans bounded searches across later facets and respects cancellat
   assert.throws(() => retrieveResearchCandidates('latency', () => [], abort.signal));
 });
 
+test('research planning preserves whole Unicode terms and bounds every query', () => {
+  const identifier = 'abcdefghijklmnopqrstuvwxy';
+  const queries = researchQueryCandidates(`${identifier} CAFÉ cafe\u0301 reliability`);
+  assert.equal(queries[0], `${identifier} café reliability`);
+  assert.ok(queries.includes(identifier));
+  assert.ok(!queries.includes('abcdefghijklmnopqrst'));
+  assert.deepEqual(researchQueryCandidates('x'.repeat(65)), []);
+  assert.deepEqual(researchQueryCandidates(' '.repeat(9990) + 'unfinishedidentifier'), []);
+  const long = researchQueryCandidates(Array.from({ length: 8 }, (_, i) => String(i) + 'a'.repeat(63)).join(' '));
+  assert.ok(long.length > 0 && long.length <= 16 && long.every(query => query.length <= 200));
+});
+
 test('research API includes independently matched project sources with dates and hash-bound citations', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'echa-research-facets-'));
   const oldRoot = process.env.ECHA_WORKSPACE_ROOT;
@@ -87,7 +100,7 @@ test('research API includes independently matched project sources with dates and
     context = messages.map(message => message.content).join('\n');
     return { choices: [{ message: { role: 'assistant', content: 'Latency [[ECHA-CITATION:S1]] and reliability [[ECHA-CITATION:S2]].' } }] };
   } } as unknown as ModelRegistry;
-  const token = 'research-facet-test-token-with-adequate-length';
+  const token = randomBytes(32).toString('hex');
   const app = createApi(store, token, registry);
   try {
     const project = store.createProject('Research');
@@ -122,7 +135,7 @@ test('research chat skips stale high-ranked hits and uses verified reserve sourc
     context = messages.map(message => message.content).join('\n');
     return { choices: [{ message: { role: 'assistant', content: 'Current source [[ECHA-CITATION:S1]].' } }] };
   } } as unknown as ModelRegistry;
-  const token = 'research-stale-test-token-with-adequate-length';
+  const token = randomBytes(32).toString('hex');
   const app = createApi(store, token, registry);
   try {
     const project = store.createProject('Research');

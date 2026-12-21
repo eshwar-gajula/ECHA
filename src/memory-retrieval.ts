@@ -6,8 +6,14 @@ const stopWords = new Set(['the', 'and', 'for', 'from', 'with', 'that', 'this', 
 /** Construct literal tokens only. FTS operators supplied by a user never
  * become query syntax. Bound the query before normalization and tokenization. */
 function memoryQueryTerms(query: string): string[] {
-  return [...new Set(query.slice(0, 2000).normalize('NFKC').toLocaleLowerCase('und')
-    .match(/[\p{L}\p{N}]{2,40}/gu) ?? [])].filter(term => !stopWords.has(term)).slice(0, 24);
+  const prefix = query.slice(0, 2000).replace(/[\ud800-\udbff]$/u, '');
+  const next = query.codePointAt(prefix.length);
+  const bounded = next !== undefined && /[\p{L}\p{N}\p{M}]/u.test(String.fromCodePoint(next))
+    ? prefix.replace(/[\p{L}\p{N}\p{M}]+$/u, '') : prefix;
+  // Never turn a long identifier into several unrelated FTS terms. Combining
+  // marks stay attached to their base letters through normalization.
+  return [...new Set(bounded.normalize('NFKC').toLocaleLowerCase('und')
+    .match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])].filter(term => term.length >= 2 && term.length <= 40 && !stopWords.has(term)).slice(0, 24);
 }
 
 export function memoryFtsExpression(query: string): string | null {

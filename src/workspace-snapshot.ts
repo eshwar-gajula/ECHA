@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { listWorkspaceDirectory, readWorkspaceFile } from './workspace-browser.js';
 import type { NativeWorkspaceAddon, NativeWorkspaceRoot } from './native-workspace.js';
 import type { WorkspaceDirectoryIdentity } from './workspace-boundary.js';
+import { isWorkspaceTestFixturePath } from './workspace-test-fixtures.js';
 
 export type WorkspaceSnapshotKind = 'typescript' | 'node-tests';
 export type WorkspaceSnapshot = { files: Record<string, string>; count: number; truncated: boolean; fingerprint: string };
@@ -23,7 +24,7 @@ export async function captureWorkspaceSnapshot(identity: WorkspaceDirectoryIdent
         continue;
       }
       const relevant = kind === 'typescript' ? /\.(?:ts|tsx|mts|cts)$/iu.test(entry.path)
-        : /\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(entry.path) || entry.path === 'package.json';
+        : /\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(entry.path) || isWorkspaceTestFixturePath(entry.path);
       if (!relevant) continue;
       if ((kind === 'node-tests' && !/^[a-zA-Z0-9_. /-]+$/u.test(entry.path)) || hashes.length >= 128 ||
           bytes + entry.size > 4 * 1024 * 1024 || entry.size > 65536) { truncated = true; continue; }

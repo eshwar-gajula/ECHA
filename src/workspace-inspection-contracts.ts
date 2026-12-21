@@ -21,7 +21,7 @@ export const workspaceEvidenceSchema = Type.Object({ entries: Type.Array(Type.Ob
   success: Type.Boolean(), complete: Type.Boolean(), files: nonnegative,
   resultFingerprint: hash, durationMs: nonnegative, createdAt: text, current: Type.Boolean() }, strict), { maxItems: 30 }) }, strict);
 export const workspaceGitDiffSchema = Type.Object({ path, original: Type.String({ maxLength: 65_536 }),
-  modified: Type.String({ maxLength: 65_536 }), originalSha256: Type.Union([hash, Type.Null()]), modifiedSha256: hash, tracked: Type.Boolean() }, strict);
+  modified: Type.String({ maxLength: 65_536 }), originalSha256: Type.Union([hash, Type.Null()]), modifiedSha256: Type.Union([hash, Type.Null()]), tracked: Type.Boolean() }, strict);
 export const workspacePreviewSchema = Type.Object({ url: Type.String({ pattern: '^/sandbox-apps/[A-Za-z0-9_-]{43}$' }), expiresAt: text }, strict);
 export const workspaceCheckpointsSchema = Type.Object({ checkpoints: Type.Array(Type.Object({ id: text, path,
   operation: Type.Union([Type.Literal('replace'), Type.Literal('create')]),
@@ -58,7 +58,7 @@ export const workspaceInspectionOpenApiPaths = {
   [`${base}/evidence`]: { parameters, get: { operationId: 'listTaskWorkspaceEvidence',
     responses: { 200: response('Verification evidence with current snapshot status', workspaceEvidenceSchema), ...errors } } },
   [`${base}/git-diff`]: { parameters: [...parameters, fileParameter], get: { operationId: 'getTaskWorkspaceGitDiff',
-    description: 'Compares a bounded safe workspace file against its committed Git blob. Untracked files have an empty original and null original hash.',
+    description: 'Compares a bounded safe workspace file against its committed Git blob. Untracked files have an empty original and null original hash. Deleted files have an empty modified version and null modified hash.',
     responses: { 200: response('Committed and current file content', workspaceGitDiffSchema), ...errors } } },
   [`${base}/preview`]: { parameters: [...parameters, fileParameter], post: { operationId: 'previewTaskWorkspaceHtml',
     description: 'Creates a short-lived one-use sandbox URL for an authorized HTML file of at most 20,000 bytes.',

@@ -4,18 +4,27 @@ const stopWords = new Set(['about', 'after', 'again', 'also', 'and', 'are', 'bec
 
 /** Build a bounded, progressively broader local search strategy from the user's question. */
 export function researchQueryCandidates(message: string): string[] {
-  const terms = [...new Set(message.slice(0, 10_000).normalize('NFKC').toLocaleLowerCase().match(/[\p{L}\p{N}]{2,20}/gu) ?? [])]
-    .filter(term => !stopWords.has(term)).slice(0, 8);
+  // Discard a token cut by the input bound. Splitting long identifiers into
+  // fixed-size fragments would turn them into unrelated search terms.
+  const prefix = message.slice(0, 10_000).replace(/[\ud800-\udbff]$/u, '');
+  const next = message.codePointAt(prefix.length);
+  const bounded = next !== undefined && /[\p{L}\p{N}\p{M}]/u.test(String.fromCodePoint(next))
+    ? prefix.replace(/[\p{L}\p{N}\p{M}]+$/u, '') : prefix;
+  const terms = [...new Set(bounded.normalize('NFKC').toLocaleLowerCase('und').match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])]
+    .filter(term => term.length >= 2 && term.length <= 64 && !stopWords.has(term)).slice(0, 8);
   const queries: string[] = [];
+  const add = (query: string) => {
+    if (query && query.length <= 200 && !queries.includes(query)) queries.push(query);
+  };
   for (const count of [8, 6, 4, 3, 2, 1]) {
     const query = terms.slice(0, count).join(' ');
-    if (query && !queries.includes(query)) queries.push(query);
+    add(query);
   }
   // Search later facets as well, even if the leading terms already matched.
-  for (const term of terms) if (!queries.includes(term)) queries.push(term);
+  for (const term of terms) add(term);
   for (let i = 0; i < terms.length && queries.length < 16; i++) {
     const query = terms.slice(i, i + 2).join(' ');
-    if (query && !queries.includes(query)) queries.push(query);
+    add(query);
   }
   return queries;
 }

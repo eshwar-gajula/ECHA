@@ -44,18 +44,37 @@ export class SemanticMemoryIndex {
 
   async status(projectId: string, signal?: AbortSignal): Promise<SemanticMemoryStatus> {
     signal?.throwIfAborted();
-    const active = this.active(projectId), rows = this.vectors(projectId);
-    if (!rows.length) return { state: 'missing', configured: !!this.client, memories: active.length };
-    const first = rows[0]!;
-    const details = { configured: !!this.client, memories: active.length, model: first.model, dimensions: first.dimensions };
-    const byId = new Map(active.map(item => [item.id, item]));
-    if (!this.client || rows.length !== active.length || rows.some(row => {
-      const item = byId.get(row.memoryId);
-      return !item || item.revision !== row.revision || hash(item.content) !== row.sha256 ||
-        !sameIdentity(row, first) || row.dimensions !== first.dimensions || row.vector.byteLength !== row.dimensions * 4;
-    })) return { ...details, state: 'stale' };
+    const inspect = () => {
+      const active = this.active(projectId), rows = this.vectors(projectId);
+      if (!rows.length) return { status: { state: 'missing', configured: !!this.client, memories: active.length } as SemanticMemoryStatus };
+      const first = rows[0]!;
+      const details = { configured: !!this.client, memories: active.length, model: first.model, dimensions: first.dimensions };
+      const byId = new Map(active.map(item => [item.id, item]));
+      const valid = !!this.client && rows.length === active.length && Number.isSafeInteger(first.dimensions) &&
+        first.dimensions >= 1 && first.dimensions <= 8192 && rows.length * first.dimensions <= MAX_FLOATS && !rows.some(row => {
+          const item = byId.get(row.memoryId);
+          if (!item || item.revision !== row.revision || hash(item.content) !== row.sha256 ||
+              !sameIdentity(row, first) || row.dimensions !== first.dimensions || row.vector.byteLength !== row.dimensions * 4) return true;
+          const bytes = Buffer.from(row.vector);
+          let nonzero = false;
+          for (let i = 0; i < row.dimensions; i++) {
+            const value = bytes.readFloatLE(i * 4);
+            if (!Number.isFinite(value) || Math.abs(value) > 1e6) return true;
+            if (value !== 0) nonzero = true;
+          }
+          return !nonzero;
+        });
+      return { status: { ...details, state: valid ? 'ready' : 'stale' } as SemanticMemoryStatus, identity: first };
+    };
+    const initial = inspect();
+    if (!this.client || initial.status.state !== 'ready') return initial.status;
     const identity = await this.client.resolveIdentity(deadline(signal, SEARCH_TIMEOUT_MS));
-    return { ...details, state: sameIdentity(identity, first) ? 'ready' : 'stale' };
+    signal?.throwIfAborted();
+    // Discovery may yield while another process edits, deletes or rebuilds the
+    // index. Report readiness only for the current, validated snapshot.
+    const current = inspect();
+    if (current.status.state !== 'ready' || !current.identity) return current.status;
+    return { ...current.status, state: sameIdentity(identity, current.identity) ? 'ready' : 'stale' };
   }
 
   async build(projectId: string, signal?: AbortSignal): Promise<SemanticMemoryStatus> {

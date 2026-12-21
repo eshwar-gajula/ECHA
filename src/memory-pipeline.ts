@@ -1,11 +1,19 @@
 import type { MemoryCaptureCandidate, Store } from './storage.js';
+import { createHash } from 'node:crypto';
 import { redactSecrets } from './secret-redaction.js';
 
 const sensitiveContent = /\b(?:password|passcode|credential|secret|api[\s_-]*key|access[\s_-]*token|refresh[\s_-]*token|private[\s_-]*key|social security|ssn|credit card|cvv|one[-\s]*time code|recovery code|bearer token)\b|\bsk-[a-z0-9_-]{8,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b\d{3}-\d{2}-\d{4}\b/i;
 const transientContent = /\b(?:today|tomorrow|right now|for now|this task|one[-\s]*time|temporarily|just this once|until (?:today|tomorrow|further notice))\b/i;
 
 function preferenceKey(content: string): string {
-  if (/\b(?:concise|brief|short|detailed|thorough|verbose|verbosity|answer length|response style|replies)\b/i.test(content)) return 'response-style';
+  if (/\b(?:concise|brief|short|detailed|thorough|verbose|verbosity|answer length|response style|replies)\b/i.test(content)) {
+    // A preference for code reviews should not supersede one for research.
+    // Keep the unqualified key stable for existing general preferences.
+    const context = /\b(for|when|while|in|on)\s+(.+)$/iu.exec(content);
+    if (!context) return 'response-style';
+    const scope = `${context[1]} ${context[2]}`.normalize('NFKC').toLocaleLowerCase('und').replace(/\s+/gu, ' ').trim();
+    return `response-style:${boundedKey(scope, 100)}`;
+  }
   if (/\b(?:dark|light|theme|colour|color scheme)\b/i.test(content)) return 'theme';
   if (/\b(?:timezone|time zone)\b/i.test(content)) return 'timezone';
   if (/\b(?:language|english|hindi|spanish|french)\b/i.test(content)) return 'language';
@@ -13,7 +21,11 @@ function preferenceKey(content: string): string {
   if (/\b(?:visual studio code|vs code|vscode|jetbrains|neovim|vim)\b/i.test(content)) return 'editor';
   if (/\b(?:local|cloud) inference\b/i.test(content)) return 'inference-mode';
   const words = content.toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-  return `topic:${words.slice(0, 2).join('-') || 'general'}`;
+  return `topic:${boundedKey(words.slice(0, 2).join('-') || 'general', 110)}`;
+}
+
+function boundedKey(value: string, maxLength: number): string {
+  return value.length <= maxLength ? value : `sha256:${createHash('sha256').update(value).digest('hex')}`;
 }
 
 function technologyKey(type: MemoryCaptureCandidate['type'], content: string): string {
@@ -25,7 +37,7 @@ function technologyKey(type: MemoryCaptureCandidate['type'], content: string): s
   if (/\b(?:windows|linux|macos|android|ios)\b/i.test(lower)) return `${prefix}:platform`;
   if (/\b(?:docker|kubernetes|tauri|electron)\b/i.test(lower)) return `${prefix}:runtime`;
   const words = lower.match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-  return `${prefix}:topic:${words.slice(0, 2).join('-') || 'general'}`;
+  return `${prefix}:topic:${boundedKey(words.slice(0, 2).join('-') || 'general', 110)}`;
 }
 
 function splitStatements(content: string): string[] {

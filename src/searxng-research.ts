@@ -1,6 +1,7 @@
 import { validateResearchUrl } from './remote-research-source.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import type { Privacy } from './models.js';
+import { hasUnsafeResearchText } from './research-review-context.js';
 
 const MAX_RESPONSE_BYTES = 512_000;
 const TIMEOUT_MS = 12_000;
@@ -78,7 +79,7 @@ export async function searchSearxng(projectId: string, query: string, consent: b
     throw new Error('RESEARCH_PRIVACY_DENIED');
   }
   if (typeof query !== 'string' || !query.trim() || query.length > 300 ||
-      /[\u0000-\u001f\u007f]/u.test(query) || containsLikelySecretContent(query)) {
+      /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(query) || hasUnsafeResearchText(query) || containsLikelySecretContent(query)) {
     throw new Error('RESEARCH_SEARCH_QUERY_INVALID');
   }
   const origin = searxngOrigin(options.origin);
@@ -107,10 +108,14 @@ export async function searchSearxng(projectId: string, query: string, consent: b
   const seen = new Set<string>();
   for (const item of data.results.slice(0, 50)) {
     if (!item || typeof item !== 'object' || typeof item.url !== 'string' || typeof item.title !== 'string') continue;
+    // Inspect the complete provider fields before shortening them. Truncation
+    // must not turn a secret or a directional control into apparently safe text.
+    if (hasUnsafeResearchText(item.title) || containsLikelySecretContent(item.title) ||
+        (typeof item.content === 'string' && (hasUnsafeResearchText(item.content) || containsLikelySecretContent(item.content)))) continue;
     let url: string;
     try { url = validateResearchUrl(item.url).toString(); } catch { continue; }
-    const title = item.title.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 200);
-    const snippet = typeof item.content === 'string' ? item.content.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 1000) : '';
+    const title = item.title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, ' ').trim().slice(0, 200);
+    const snippet = typeof item.content === 'string' ? item.content.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, ' ').trim().slice(0, 1000) : '';
     if (!title || seen.has(url) || containsLikelySecretContent(title) || containsLikelySecretContent(snippet)) continue;
     const engines = Array.isArray(item.engines) ? item.engines.filter((e: unknown): e is string =>
       typeof e === 'string' && /^[a-zA-Z0-9 _-]{1,64}$/u.test(e)).slice(0, 8) : [];

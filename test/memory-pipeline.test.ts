@@ -26,6 +26,35 @@ test('excludes transient, secret-bearing and non-eligible messages', () => {
   assert.deepEqual(extractMemoryCandidates('Please run this test once.'), []);
 });
 
+test('keeps contextual response preferences distinct and supersedes only within the same context', async () => {
+  const store = new Store(':memory:');
+  const pipeline = new MemoryPipeline(store);
+  try {
+    const project = store.createProject('Scoped preferences');
+    const conversation = store.createConversation(project.id, 'Preferences');
+    store.setMemorySettings(project.id, { autoCaptureEnabled: true, retentionDays: 365 });
+    store.addMessage(project.id, conversation.id, 'user', 'I prefer concise answers for code reviews.');
+    await pipeline.flush();
+    const original = store.listMemories(project.id)![0]!;
+    store.addMessage(project.id, conversation.id, 'user', 'I prefer detailed answers for research.');
+    await pipeline.flush();
+    store.addMessage(project.id, conversation.id, 'user', 'I prefer detailed answers for code reviews.');
+    await pipeline.flush();
+    const active = store.listMemories(project.id)!;
+    assert.equal(active.length, 2);
+    assert.ok(active.some(item => item.content === 'detailed answers for research' && item.supersedesId === null));
+    assert.ok(active.some(item => item.content === 'detailed answers for code reviews' && item.supersedesId === original.id));
+  } finally { pipeline.dispose(); store.close(); }
+});
+
+test('bounds keys for long Unicode preference and project topics', () => {
+  const long = '界'.repeat(180);
+  const candidates = extractMemoryCandidates(`I prefer ${long} settings. This project uses ${long} framework.`);
+  assert.equal(candidates.length, 2);
+  assert.ok(candidates.every(candidate => candidate.key.length <= 128 && candidate.key.includes('sha256:')));
+  assert.deepEqual(extractMemoryCandidates(`I prefer ${long} settings.`)[0]?.key, candidates[0]?.key);
+});
+
 test('recognized standalone credentials never become durable automatic memories', async () => {
   const credentials = ['ghp_' + 'a'.repeat(32), 'github_pat_' + 'b'.repeat(32),
     'xoxb-' + 'c'.repeat(32), 'AKIA' + 'A'.repeat(16), '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----\nfixture'];

@@ -19,7 +19,7 @@ test('local research planning keeps the original and bounded focused suggestions
 });
 
 test('planning rejects sensitive, empty, oversized and control-character objectives', () => {
-  for (const input of ['', '   ', 'x'.repeat(301), 'two\nlines', ['api', 'key'].join('_') + '=' + 'sensitive-value']) {
+  for (const input of ['', '   ', 'x'.repeat(301), 'two\nlines', 'hidden\u202eorder', 'two\u2028lines', ['api', 'key'].join('_') + '=' + 'sensitive-value']) {
     assert.throws(() => planResearchSearch(input), /RESEARCH_SEARCH_QUERY_INVALID/u);
   }
 });

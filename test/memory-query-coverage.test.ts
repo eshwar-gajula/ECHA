@@ -34,3 +34,17 @@ test('coverage follows Unicode accent folding and exact words, preserving single
     assert.equal(memoryFtsExpression('rate OR " café'), '"rate" OR "or" OR "café"');
   } finally { store.close(); }
 });
+
+test('FTS queries preserve whole Unicode tokens and skip truncated identifiers', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Unicode');
+    const café = store.createMemory(project.id, 'Café service is available.', 'manual');
+    store.createMemory(project.id, 'Unrelated abcdefghijklmnopqrstuvwxyzabcdefghijklmn fragments.', 'manual');
+    assert.equal(memoryFtsExpression('cafe\u0301'), '"café"');
+    assert.equal(memoryFtsExpression('x'.repeat(41)), null);
+    assert.equal(memoryFtsExpression(' '.repeat(1990) + 'unfinishedidentifier'), null);
+    assert.deepEqual(store.retrieveMemories(project.id, 'cafe\u0301')?.map(item => item.id), [café.id]);
+    assert.deepEqual(store.retrieveMemories(project.id, 'x'.repeat(41)), []);
+  } finally { store.close(); }
+});

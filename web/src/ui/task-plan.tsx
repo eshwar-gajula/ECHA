@@ -4,6 +4,7 @@ import { ApiError, type createApi, type PlanAcceptanceCheck, type PlanEvidenceTo
 import { Button } from './button';
 import { Input } from './input';
 import { canAddPlanDependency, invalidatePlanReuse } from './task-plan-dependencies';
+import { planEvidenceHashResult } from './task-plan-file-evidence';
 
 const MAX_STEPS = 32;
 const MAX_STEP_TEXT = 1000;
@@ -93,11 +94,16 @@ export function TaskPlanPanel({ client, projectId, task }: {
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const draftRef = useRef<Draft | null>(null);
+  draftRef.current = draft;
   const [validation, setValidation] = useState('');
   const [notice, setNotice] = useState('');
   const [focusStep, setFocusStep] = useState<string | null>(null);
   const [restoreEditorFocus, setRestoreEditorFocus] = useState(false);
   const editorButton = useRef<HTMLButtonElement>(null);
+  const hashRequests = useRef(new Map<string, AbortController>());
+  const [hashFeedback, setHashFeedback] = useState<Record<string, { busy: boolean; message: string; error?: boolean }>>({});
+  useEffect(() => () => { for (const request of hashRequests.current.values()) request.abort(); hashRequests.current.clear(); }, [projectId, task.id]);
   const idPrefix = useId();
   const queryClient = useQueryClient();
   const queryKey = ['task-plan', projectId, task.id];
@@ -137,6 +143,8 @@ export function TaskPlanPanel({ client, projectId, task }: {
   }, [open, draft, restoreEditorFocus]);
 
   function beginEdit(plan: TaskPlan | null) {
+    for (const request of hashRequests.current.values()) request.abort();
+    hashRequests.current.clear(); setHashFeedback({});
     const next = planDraft(plan);
     save.reset();
     setNotice('');
@@ -149,6 +157,43 @@ export function TaskPlanPanel({ client, projectId, task }: {
     setValidation('');
     setDraft(current => current && { ...current, steps: current.steps.map(step => step.id === id ? update(step) : step),
       reuseCompletedStepIds: invalidatePlanReuse(current.steps, current.reuseCompletedStepIds, id) });
+  }
+
+  function clearHashRequest(id: string) {
+    hashRequests.current.get(id)?.abort(); hashRequests.current.delete(id);
+    setHashFeedback(current => { const next = { ...current }; delete next[id]; return next; });
+  }
+
+  async function readEvidenceHash(id: string, path: string) {
+    const selected = path.trim();
+    if (!selected || hashRequests.current.has(id)) return;
+    const initial = draftRef.current?.steps.find(step => step.id === id)?.acceptanceCheck;
+    if (initial?.kind !== 'workspace-file-sha256') return;
+    const controller = new AbortController(); hashRequests.current.set(id, controller);
+    setHashFeedback(current => ({ ...current, [id]: { busy: true, message: 'Reading the bound workspace file…' } }));
+    try {
+      const file = await client.readWorkspaceFile(projectId, task.id, selected, controller.signal);
+      if (controller.signal.aborted) return;
+      const currentCheck = draftRef.current?.steps.find(step => step.id === id)?.acceptanceCheck;
+      const result = planEvidenceHashResult(initial, currentCheck, file);
+      if (result === 'invalid') throw new Error('Invalid file evidence');
+      if (result === 'changed') {
+        setHashFeedback(current => ({ ...current, [id]: { busy: false, message: 'Evidence fields changed during the read. Read the hash again if needed.' } }));
+        return;
+      }
+      setDraft(current => {
+        if (!current) return current;
+        const step = current.steps.find(item => item.id === id);
+        if (step?.acceptanceCheck?.kind !== 'workspace-file-sha256' || step.acceptanceCheck.path.trim() !== selected) return current;
+        return { ...current, steps: current.steps.map(item => item.id === id && item.acceptanceCheck?.kind === 'workspace-file-sha256'
+          ? { ...item, acceptanceCheck: { ...item.acceptanceCheck, sha256: file.sha256 } } : item),
+          reuseCompletedStepIds: invalidatePlanReuse(current.steps, current.reuseCompletedStepIds, id) };
+      });
+      setHashFeedback(current => ({ ...current, [id]: { busy: false, message: 'File hash loaded. Review it before saving the plan.' } }));
+    } catch {
+      if (!controller.signal.aborted) setHashFeedback(current => ({ ...current, [id]: { busy: false, error: true,
+        message: 'Could not read this bound workspace file. Check the path and workspace connection, or enter the expected hash manually.' } }));
+    } finally { if (hashRequests.current.get(id) === controller) hashRequests.current.delete(id); }
   }
 
   async function reloadDraft() {
@@ -202,7 +247,7 @@ export function TaskPlanPanel({ client, projectId, task }: {
       </>}
       {draft && <form aria-label="Task plan editor" onSubmit={event => {
         event.preventDefault();
-        if (!editable || save.isPending || conflict) return;
+        if (!editable || save.isPending || conflict || hashRequests.current.size > 0) return;
         const normalized = steps.map(step => ({ ...step, objective: step.objective.trim(), acceptance: step.acceptance.trim(),
           ...(step.acceptanceCheck?.kind === 'workspace-file-sha256' ? { acceptanceCheck: { ...step.acceptanceCheck,
             path: step.acceptanceCheck.path.trim(), sha256: step.acceptanceCheck.sha256.trim().toLowerCase() } } : {}) }));
@@ -278,6 +323,7 @@ export function TaskPlanPanel({ client, projectId, task }: {
               <select id={`${idPrefix}-${step.id}-check`} value={checkSelection(step.acceptanceCheck)} disabled={step.parallelReadOnly === true}
                 onChange={event => {
                   const selection = event.target.value;
+                  clearHashRequest(step.id);
                   const toolId = evidenceTools.find(tool => tool.id === selection)?.id;
                   updateStep(step.id, current => ({ ...current,
                     acceptanceCheck: selection === 'workspace-file-sha256' ? { kind: 'workspace-file-sha256', path: '', sha256: '' }
@@ -293,17 +339,24 @@ export function TaskPlanPanel({ client, projectId, task }: {
                 <input id={`${idPrefix}-${step.id}-evidence-path`} required maxLength={1000} value={step.acceptanceCheck.path}
                   onChange={event => {
                     const path = event.target.value;
+                    clearHashRequest(step.id);
                     updateStep(step.id, current => current.acceptanceCheck?.kind === 'workspace-file-sha256'
-                      ? { ...current, acceptanceCheck: { ...current.acceptanceCheck, path } } : current);
+                      ? { ...current, acceptanceCheck: { ...current.acceptanceCheck, path, sha256: '' } } : current);
                   }} />
                 <label htmlFor={`${idPrefix}-${step.id}-evidence-hash`}>Expected SHA-256</label>
                 <input id={`${idPrefix}-${step.id}-evidence-hash`} required minLength={64} maxLength={64} value={step.acceptanceCheck.sha256}
                   onChange={event => {
                     const sha256 = event.target.value;
+                    clearHashRequest(step.id);
                     updateStep(step.id, current => current.acceptanceCheck?.kind === 'workspace-file-sha256'
                       ? { ...current, acceptanceCheck: { ...current.acceptanceCheck, sha256 } } : current);
                   }} />
-                <p className="help-text">Use a project-relative path with forward slashes. Private and ignored paths are rejected by the server.</p>
+                <Button type="button" variant="outline" size="sm" disabled={!step.acceptanceCheck.path.trim() || !!hashFeedback[step.id]?.busy}
+                  aria-busy={!!hashFeedback[step.id]?.busy} onClick={() => {
+                    if (step.acceptanceCheck?.kind === 'workspace-file-sha256') void readEvidenceHash(step.id, step.acceptanceCheck.path);
+                  }}>Read hash from workspace</Button>
+                {hashFeedback[step.id] && <p role={hashFeedback[step.id]?.error ? 'alert' : 'status'}>{hashFeedback[step.id]?.message}</p>}
+                <p className="help-text">Use a project-relative path with forward slashes. Reading the hash requires the task’s bound workspace. Private and ignored paths are rejected by the server.</p>
               </>}
               <fieldset className="task-plan-budget">
                 <legend>Resource limits (optional)</legend>
@@ -385,6 +438,7 @@ export function TaskPlanPanel({ client, projectId, task }: {
                 </label>)}
               </fieldset>}
               {steps.length > 1 && <button type="button" className="text-button" onClick={() => {
+                clearHashRequest(step.id);
                 setFocusStep((steps[index + 1] ?? steps[index - 1])?.id ?? null);
                 setDraft(current => current && { ...current,
                   reuseCompletedStepIds: invalidatePlanReuse(current.steps, current.reuseCompletedStepIds, step.id),
@@ -400,10 +454,12 @@ export function TaskPlanPanel({ client, projectId, task }: {
               setFocusStep(step.id);
               setDraft(current => current && { ...current, steps: [...current.steps, step] });
             }}>Add step</button>
-            <button className="primary-button" type="submit" disabled={conflict}>{save.isPending ? 'Saving…' : 'Save task plan'}</button>
+            <button className="primary-button" type="submit" disabled={conflict || Object.values(hashFeedback).some(item => item.busy)}>{save.isPending ? 'Saving…' : 'Save task plan'}</button>
           </div>
         </fieldset>
         <button className="text-button" type="button" disabled={save.isPending} onClick={() => {
+          for (const request of hashRequests.current.values()) request.abort();
+          hashRequests.current.clear(); setHashFeedback({});
           setDraft(null);
           setValidation('');
           save.reset();

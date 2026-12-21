@@ -117,6 +117,45 @@ test('renewal keeps a live lease while ownership loss aborts automatically', asy
   } finally { raw.close(); a.close(); f.cleanup(); }
 });
 
+test('temporary SQLite locks are retried without extending an unproven lease', async () => {
+  const f = fixture();
+  const a = new LocalInferenceCoordinator({ ...f.options, leaseMs: 3000 });
+  const raw = new DatabaseSync(f.path);
+  let locked = false;
+  try {
+    const lease = await a.acquire('model');
+    raw.exec('BEGIN EXCLUSIVE'); locked = true;
+    assert.throws(() => lease.assertOwned(), /UNAVAILABLE/);
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.equal(lease.signal.aborted, false, 'A transient lock must not abort a still-valid lease');
+    raw.exec('ROLLBACK'); locked = false;
+    lease.assertOwned();
+    lease.release();
+  } finally {
+    if (locked) raw.exec('ROLLBACK');
+    raw.close(); a.close(); f.cleanup();
+  }
+});
+
+test('a lock lasting beyond the confirmed expiry aborts the lease', async () => {
+  const f = fixture();
+  const a = new LocalInferenceCoordinator(f.options);
+  const raw = new DatabaseSync(f.path);
+  let locked = false;
+  try {
+    const lease = await a.acquire('model');
+    raw.exec('BEGIN EXCLUSIVE'); locked = true;
+    await once(lease.signal, 'abort', { signal: AbortSignal.timeout(5000) });
+    assert.match(String(lease.signal.reason), /LEASE_LOST/);
+    raw.exec('ROLLBACK'); locked = false;
+    assert.throws(() => lease.assertOwned(), /LEASE_LOST/);
+    lease.release();
+  } finally {
+    if (locked) raw.exec('ROLLBACK');
+    raw.close(); a.close(); f.cleanup();
+  }
+});
+
 test('invalid resources and options are rejected without creating leases', async () => {
   const f = fixture();
   const a = new LocalInferenceCoordinator(f.options);

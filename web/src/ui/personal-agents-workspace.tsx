@@ -7,6 +7,9 @@ import { Button } from './button';
 import { Input } from './input';
 import { PersonalAgentTaskLink } from './personal-agent-task-link';
 import { PersonalAgentStopControl } from './personal-agent-stop-control';
+import { PersonalAgentScheduleHistory } from './personal-agent-schedule-history';
+import { PersonalAgentTriggerHistory } from './personal-agent-trigger-history';
+import { PersonalAgentTriggerNotifications } from './personal-agent-trigger-notifications';
 
 type ApiClient = ReturnType<typeof createApi>;
 
@@ -658,6 +661,8 @@ export function PersonalAgentsWorkspace({ client, projectId, initialAgentId = nu
                   {schedule.recurrence && <p>{schedule.occurrenceCount} occurrence{schedule.occurrenceCount === 1 ? '' : 's'} recorded, including skipped clock changes and coalesced dates. {schedule.lastTaskId ? `Most recent task: ${tasks.find(task => task.id === schedule.lastTaskId)?.objective ?? 'available in task history'}.` : 'No occurrence has created a task yet.'}</p>}
                   {schedule.lastTaskId && onOpenTask && <Button type="button" size="sm" variant="outline"
                     aria-label={`Open most recent task for ${schedule.objective}`} onClick={() => onOpenTask(schedule.lastTaskId!)}>Open most recent task</Button>}
+                  <PersonalAgentScheduleHistory client={client} projectId={selectedAgent.projectId} agentId={selectedAgent.id}
+                    scheduleId={schedule.id} timeZone={schedule.timeZone} onOpenTask={onOpenTask} />
                   {schedule.state === 'scheduled' && <PersonalAgentStopControl key={schedule.id} kind="schedule" name={schedule.objective}
                     pending={disableScheduleMutation.isPending} onConfirm={async () => {
                       try { await disableScheduleMutation.mutateAsync({ agentId: selectedAgent.id, scheduleId: schedule.id }); return true; }
@@ -728,6 +733,9 @@ export function PersonalAgentsWorkspace({ client, projectId, initialAgentId = nu
                   <p>{trigger.objective}</p>
                   <p>{trigger.backgroundAllowed ? 'Unattended local task allowed' : 'New tasks stay queued'} · {trigger.notificationsEnabled ? 'In-app notification on' : 'Notifications off'}
                     {trigger.quietHours ? ` · Quiet ${trigger.quietHours.start}–${trigger.quietHours.end} (${trigger.quietHours.timeZone})` : ''}</p>
+                  <PersonalAgentTriggerHistory client={client} projectId={selectedAgent.projectId} agentId={selectedAgent.id}
+                    triggerId={trigger.id} onOpenTask={onOpenTask} />
+                  {trigger.state === 'enabled' && <PersonalAgentTriggerNotifications client={client} trigger={trigger} />}
                   {trigger.state === 'enabled' && <PersonalAgentStopControl key={trigger.id} kind="trigger"
                     name={`${trigger.eventType === 'task.failed' ? 'task failure' : 'task needs attention'} · ${trigger.objective}`} pending={revokeEventTriggerMutation.isPending}
                     onConfirm={async () => {

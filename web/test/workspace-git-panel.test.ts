@@ -18,3 +18,22 @@ test('Git panel gives a scoped, accessible empty state without fetching an unbou
   assert.equal(calls, 0);
   queries.clear();
 });
+
+test('Git status offers file review for deletions and modifications but not conflicts', () => {
+  const queries = new QueryClient();
+  queries.setQueryData(['workspace-git-status', 'project', 'task', 1, 'running'], {
+    branch: 'main', head: 'a'.repeat(40), branches: ['main'], worktreeCount: 1, conflicts: 1, hiddenEntries: 0, stagedEntries: 0,
+    entries: [
+      { path: 'deleted.ts', index: ' ', working: 'D', conflict: false },
+      { path: 'changed.ts', index: ' ', working: 'M', conflict: false },
+      { path: 'conflict.ts', index: 'U', working: 'U', conflict: true }
+    ]
+  });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: queries,
+    children: createElement(WorkspaceGitPanel, { client: {} as ReturnType<typeof createApi>, projectId: 'project', taskId: 'task', taskState: 'running', scopeGeneration: 1 }) }));
+  assert.match(html, /deleted\.ts/u);
+  assert.match(html, /changed\.ts/u);
+  assert.match(html, /Conflict/u);
+  assert.equal((html.match(/Review file diff/gu) ?? []).length, 2);
+  queries.clear();
+});

@@ -61,6 +61,26 @@ test('privacy revisions, corrupted content and source limits fail closed', () =>
   } finally { store.close(); }
 });
 
+test('remote search counts distinct verified content before limiting results', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Distinct evidence'), other = store.createProject('Other');
+    const remote = new RemoteResearchStore(store);
+    const independent = remote.save(project.id, source('Latency varies with network distance.'), 0);
+    for (let i = 0; i < 12; i++) {
+      remote.save(project.id, { ...source('Latency is 24 milliseconds.'), url: `https://docs.example.org/copy-${i}` }, 0);
+    }
+    remote.save(other.id, source('Latency is private to another project.'), 0);
+    const results = remote.search(project.id, 'latency', 2);
+    assert.equal(results.length, 2);
+    assert.equal(new Set(results.map(result => result.sha256)).size, 2);
+    assert.ok(results.some(result => result.sourceId === independent.sourceId));
+    assert.ok(results.some(result => result.path === 'https://docs.example.org/copy-11'));
+    assert.ok(results.every(result => !result.excerpt.includes('private')));
+    assert.deepEqual(remote.search(project.id, 'latency', 2), results);
+  } finally { store.close(); }
+});
+
 test('schema upgrade reserves disjoint citation IDs and enforces local ID ceiling', () => {
   const dir = mkdtempSync(join(tmpdir(), 'echa-remote-migrate-'));
   const path = join(dir, 'store.db');
