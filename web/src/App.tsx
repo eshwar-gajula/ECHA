@@ -265,6 +265,7 @@ function friendlyError(error: unknown): string {
     if (error.code === 'RESEARCH_EVIDENCE_UNAVAILABLE') return 'Research has no verified indexed project source for this question. Index or refresh project files, or switch to Chat.';
     if (error.code === 'KNOWLEDGE_SEARCH_CONFLICT') return 'The project index changed during search. Search again to use the current index.';
     if (error.code === 'MESSAGE_HAS_ATTACHMENTS') return 'Engineering tasks currently require text-only requests. Use Chat or Research to work from attached files.';
+    if (error.code === 'CONVERSATION_HAS_LINKED_TASKS') return 'This conversation has linked engineering tasks. It remains in Trash because deleting it would leave task data without its source. Task deletion is not yet available.';
     if (error.code === 'TASK_OBJECTIVE_TOO_LONG') return `Engineering requests can contain up to ${MAX_ENGINEERING_TASK_CHARACTERS.toLocaleString()} characters. Shorten the request and try again.`;
     return `${error.message} (${error.status})`;
   }

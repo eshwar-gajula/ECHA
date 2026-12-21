@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
+import { verifyIsolatedContainer } from './isolated-container-policy.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import { captureWorkspaceSnapshot } from './workspace-snapshot.js';
 import { prepareWorkspaceTestTsxBounded } from './workspace-test-tsx-preparation.js';
@@ -255,7 +256,17 @@ export async function runIsolatedWorkspaceTests(identity: WorkspaceDirectoryIden
       '--entrypoint', 'node', IMAGE, '-e', containerProgram], deadline);
     if (create.code !== 0) throw new Error('ISOLATED_RUNNER_UNAVAILABLE');
     createAcknowledged = true;
-    const result = await docker(['start', '-a', '-i', name], deadline, payload);
+    const containerId = create.output.trim();
+    if (!/^[a-f0-9]{64}$/u.test(containerId)) throw new Error('ISOLATED_RUNNER_UNAVAILABLE');
+    const inspection = await docker(['inspect', '--type', 'container', '--format', '{{json .}}', containerId], deadline);
+    let configuration: unknown;
+    try { configuration = JSON.parse(inspection.output); } catch { throw new Error('ISOLATED_RUNNER_UNAVAILABLE'); }
+    if (inspection.code !== 0 || !verifyIsolatedContainer(configuration, { id: containerId, name, image: IMAGE, program: containerProgram })) {
+      throw new Error('ISOLATED_RUNNER_UNAVAILABLE');
+    }
+    deadline.throwIfAborted();
+    // Use the inspected immutable ID so name reassignment cannot change the target.
+    const result = await docker(['start', '-a', '-i', containerId], deadline, payload);
     // A passing container run is evidence for the captured snapshot only.
     // Recheck before publishing it as current workspace verification.
     const current = await captureWorkspaceSnapshot(identity, capability, addon, deadline, 'node-tests');

@@ -65,3 +65,34 @@ test('duration bounds and cancellation are enforced', async () => {
   await assert.rejects(normalizeLocalWav(wav(16_000, 1, 4_000, () => 0), controller.signal),
     error => error instanceof Error && error.name === 'AbortError');
 });
+
+test('selects a precise interval from a long stereo WAV without copying other samples into inference', async () => {
+  const input = wav(16_000, 2, 16_000 * 65, (frame, channel) =>
+    frame >= 16_000 * 61 && frame < 16_000 * 61.5 ? (channel ? -8192 : 16384) : 0);
+  await assert.rejects(normalizeLocalWav(input, signal()), /AUDIO_DURATION_INVALID/u);
+  const samples = await normalizeLocalWav(input, signal(), { startSeconds: 61, durationSeconds: .5 });
+  assert.equal(samples.length, 8000);
+  assert.ok(samples.every(sample => sample === .125));
+  assert.equal(input[0], 82, 'the original file bytes remain unchanged');
+  samples.fill(0);
+});
+
+test('rejects invalid, overflowing and out-of-file intervals and honors cancellation', async () => {
+  const input = wav(16_000, 1, 16_000, () => 0);
+  for (const range of [ { startSeconds: -1, durationSeconds: .5 }, { startSeconds: NaN, durationSeconds: 1 },
+    { startSeconds: 0, durationSeconds: .24 }, { startSeconds: 0, durationSeconds: 61 },
+    { startSeconds: .75, durationSeconds: .5 }, { startSeconds: Number.MAX_VALUE, durationSeconds: 1 } ]) {
+    await assert.rejects(normalizeLocalWav(input, signal(), range), /AUDIO_RANGE_INVALID/u);
+  }
+  const controller = new AbortController();
+  const pending = normalizeLocalWav(input, controller.signal, { startSeconds: .25, durationSeconds: .5 });
+  controller.abort(); await assert.rejects(pending, error => error instanceof Error && error.name === 'AbortError');
+});
+
+test('accepts a minimum interval at sample rates without an exact quarter-second frame', async () => {
+  const samples = await normalizeLocalWav(wav(11_025, 1, 11_025, () => 8192), signal(),
+    { startSeconds: .25, durationSeconds: .25 });
+  assert.equal(samples.length, 4000);
+  assert.ok(samples.every(sample => Math.abs(sample - .25) < .0001));
+  samples.fill(0);
+});

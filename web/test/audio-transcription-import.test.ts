@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_LOCAL_WAV_BYTES } from '../src/voice/local-wav.js';
-import { isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from '../src/ui/audio-transcription-validation.js';
+import { audioImportRange, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from '../src/ui/audio-transcription-validation.js';
+
+test('audio interval controls accept bounded decimal seconds only', () => {
+  assert.deepEqual(audioImportRange('61.125', '0.25'), { startSeconds: 61.125, durationSeconds: .25 });
+  assert.deepEqual(audioImportRange('0', '60'), { startSeconds: 0, durationSeconds: 60 });
+  for (const [start, duration] of [['-1', '1'], ['1e2', '1'], ['0', '0.249'], ['0', '60.001'],
+    ['86401', '1'], ['0', '1.0001'], ['', '1'], ['0', ''], ['01', '1']]) {
+    assert.equal(audioImportRange(start!, duration!), null, `${start} / ${duration}`);
+  }
+});
 
 test('WAV selection bounds file size and rejects mismatched media types', () => {
   const file = (name: string, size: number, type: string) => ({ name, size, type });

@@ -114,8 +114,11 @@ export function exportProjectWorkspace(store: Pick<Store, 'db' | 'getProject' | 
         result.imageAssets = images.slice(0, 100);
         result.truncated.imageAssets = images.length > 100;
       } else if (section === 'tasks') {
-        result.tasks = read(section, `SELECT id,state,revision,created_at AS createdAt,updated_at AS updatedAt FROM tasks
-          WHERE project_id=? ORDER BY updated_at DESC,id DESC LIMIT ?`, []);
+        result.tasks = read(section, `SELECT t.id,t.state,t.revision,t.created_at AS createdAt,t.updated_at AS updatedAt FROM tasks t
+          WHERE t.project_id=? AND NOT EXISTS(SELECT 1 FROM conversation_tasks ct JOIN conversations c ON c.id=ct.conversation_id
+            WHERE ct.task_id=t.id AND (c.is_temporary=1 OR c.deleted_at IS NOT NULL OR
+              (c.expires_at IS NOT NULL AND c.expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now'))))
+          ORDER BY t.updated_at DESC,t.id DESC LIMIT ?`, []);
       } else if (section === 'memories') {
         result.memories = read(section, `SELECT id,memory_type AS memoryType,revision,created_at AS createdAt,updated_at AS updatedAt
           FROM memories WHERE project_id=? AND superseded_by IS NULL AND (expires_at IS NULL OR expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now'))

@@ -2,20 +2,10 @@ import { LOCAL_SPEECH_SAMPLE_RATE, MAX_LOCAL_SPEECH_SAMPLE_RATE, MAX_LOCAL_SPEEC
   MIN_LOCAL_SPEECH_SAMPLE_RATE, MIN_LOCAL_SPEECH_SECONDS } from './audio';
 
 export const MAX_LOCAL_WAV_BYTES = 24 * 1024 * 1024;
+export type LocalWavRange = { startSeconds: number; durationSeconds: number };
 
-/**
- * Decode little-endian, uncompressed PCM16 RIFF/WAVE into mono 16 kHz samples
- * for the local recognizer. Resampling uses a bounded windowed-sinc filter.
- * Unsupported codecs, extensible WAV and malformed chunks are rejected.
- * The caller owns and should clear the returned samples after transcription.
- */
-export async function normalizeLocalWav(input: Uint8Array, signal: AbortSignal): Promise<Float32Array> {
-  signal.throwIfAborted();
-  if (!(input instanceof Uint8Array) || input.byteLength < 44 || input.byteLength > MAX_LOCAL_WAV_BYTES)
-    throw new Error('AUDIO_INPUT_INVALID');
-  // Snapshot the bytes before yielding. A caller may otherwise mutate the header or samples.
-  const bytes = Uint8Array.from(input), view = new DataView(bytes.buffer);
-  try {
+function parseWav(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const id = (offset: number) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
   const invalid = () => { throw new Error('AUDIO_INPUT_INVALID'); };
   if (id(0) !== 'RIFF' || view.getUint32(4, true) !== bytes.length - 8 || id(8) !== 'WAVE') invalid();
@@ -40,12 +30,41 @@ export async function normalizeLocalWav(input: Uint8Array, signal: AbortSignal):
     offset = next;
   }
   if (dataStart < 0 || !alignment || dataLength % alignment) invalid();
-  const frames = dataLength / alignment, duration = frames / rate;
-  if (duration < MIN_LOCAL_SPEECH_SECONDS || duration > MAX_LOCAL_SPEECH_SECONDS) throw new Error('AUDIO_DURATION_INVALID');
+  return { view, channels, rate, alignment, dataStart, frames: dataLength / alignment };
+}
+
+/**
+ * Decode little-endian, uncompressed PCM16 RIFF/WAVE into mono 16 kHz samples
+ * for the local recognizer. Resampling uses a bounded windowed-sinc filter.
+ * Unsupported codecs, extensible WAV and malformed chunks are rejected.
+ * The caller owns and should clear the returned samples after transcription.
+ */
+export async function normalizeLocalWav(input: Uint8Array, signal: AbortSignal, range?: LocalWavRange): Promise<Float32Array> {
+  signal.throwIfAborted();
+  if (!(input instanceof Uint8Array) || input.byteLength < 44 || input.byteLength > MAX_LOCAL_WAV_BYTES)
+    throw new Error('AUDIO_INPUT_INVALID');
+  // Snapshot the bytes before yielding. A caller may otherwise mutate the header or samples.
+  const bytes = Uint8Array.from(input);
+  try {
+  const { view, channels, rate, alignment, dataStart, frames: totalFrames } = parseWav(bytes);
+  let firstFrame = 0, frames = totalFrames;
+  if (range !== undefined) {
+    if (!range || !Number.isFinite(range.startSeconds) || !Number.isFinite(range.durationSeconds) ||
+        range.startSeconds < 0 || range.durationSeconds < MIN_LOCAL_SPEECH_SECONDS || range.durationSeconds > MAX_LOCAL_SPEECH_SECONDS)
+      throw new Error('AUDIO_RANGE_INVALID');
+    firstFrame = Math.round(range.startSeconds * rate);
+    frames = Math.round(range.durationSeconds * rate);
+    if (!Number.isSafeInteger(firstFrame) || !Number.isSafeInteger(frames) || firstFrame + frames > totalFrames)
+      throw new Error('AUDIO_RANGE_INVALID');
+  }
+  const duration = frames / rate;
+  // The requested range is already duration-checked. At odd sample rates its
+  // nearest frame can fall slightly below the minimum duration.
+  if (range === undefined && (duration < MIN_LOCAL_SPEECH_SECONDS || duration > MAX_LOCAL_SPEECH_SECONDS)) throw new Error('AUDIO_DURATION_INVALID');
   const count = Math.max(1, Math.round(frames * LOCAL_SPEECH_SAMPLE_RATE / rate));
   const result = new Float32Array(count);
   const sample = (frame: number) => {
-    const offset = dataStart + frame * alignment;
+    const offset = dataStart + (firstFrame + frame) * alignment;
     const left = view.getInt16(offset, true);
     return (channels === 1 ? left : (left + view.getInt16(offset + 2, true)) / 2) / 32768;
   };

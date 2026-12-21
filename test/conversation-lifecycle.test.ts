@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { DATABASE_SCHEMA_VERSION } from '../src/schema-version.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { createApi } from '../src/api.js';
 import { Store } from '../src/storage.js';
 import type { ModelRegistry } from '../src/models.js';
 
-const token = 'conversation-lifecycle-test-token-with-length';
+const token = randomUUID();
 const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
 
 function setup() {
@@ -145,6 +146,58 @@ test('trash removes only source-derived automatic memories, preserves independen
     assert.equal((await app.request(`${route}/permanent`, { method: 'DELETE', headers, body: JSON.stringify({ confirmId: parent.id }) })).status, 409);
     assert.equal((await app.request(`/v1/projects/${project.id}/conversations/${parent.id}/messages`, { method: 'POST', headers, body: JSON.stringify({ role: 'user', content: 'works after restore' }) })).status, 201);
   } finally { close(); }
+});
+
+test('linked engineering conversations remain in trash without orphaning task data during explicit or scheduled purge', async () => {
+  const { store, app, close } = setup();
+  try {
+    const project = store.createProject('Linked retention'), other = store.createProject('Other');
+    const linked = store.createConversation(project.id, 'Engineering', null, false, 'engineering');
+    const message = store.addMessage(project.id, linked.id, 'user', 'Private task objective');
+    const task = store.createConversationTask(project.id, linked.id, message.id, 'linked');
+    const unlinked = store.createConversation(project.id, 'Unlinked');
+    store.addMessage(project.id, unlinked.id, 'user', 'Independent message');
+    store.deleteConversation(project.id, linked.id);
+    store.deleteConversation(project.id, unlinked.id);
+    const path = `/v1/projects/${project.id}/conversations/${linked.id}/permanent`;
+    const request = { method: 'DELETE', headers, body: JSON.stringify({ confirmId: linked.id }) };
+    assert.equal((await app.request(path.replace(project.id, other.id), request)).status, 404);
+    const response = await app.request(path, request);
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: 'CONVERSATION_HAS_LINKED_TASKS' });
+    store.db.prepare('UPDATE conversations SET deleted_at=? WHERE id IN (?,?)').run('2000-01-01T00:00:00.000Z', linked.id, unlinked.id);
+    assert.equal(store.cleanupConversationRetention(10), 1);
+    assert.equal(store.getConversation(project.id, unlinked.id), undefined);
+    assert.ok(store.getConversation(project.id, linked.id)?.deletedAt);
+    assert.equal(store.getTask(project.id, task.id)?.sourceMessageId, message.id);
+    assert.equal(store.exportProject(project.id)?.tasks.some(item => item.id === task.id), false);
+    assert.equal(store.cleanupConversationRetention(10), 0);
+    store.undeleteConversation(project.id, linked.id);
+    assert.equal(store.getTask(project.id, task.id)?.conversationId, linked.id);
+  } finally { close(); }
+});
+
+test('scheduled conversation purge rolls back the entire batch if a deletion fails', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Atomic retention');
+    const first = store.createConversation(project.id, 'First');
+    const second = store.createConversation(project.id, 'Fail retention');
+    store.addMessage(project.id, first.id, 'user', 'First private message');
+    store.deleteConversation(project.id, first.id);
+    store.deleteConversation(project.id, second.id);
+    store.db.prepare('UPDATE conversations SET deleted_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z', first.id);
+    store.db.prepare('UPDATE conversations SET deleted_at=? WHERE id=?').run('2000-01-02T00:00:00.000Z', second.id);
+    store.db.exec(`CREATE TRIGGER fail_retention BEFORE DELETE ON conversations WHEN OLD.title='Fail retention'
+      BEGIN SELECT RAISE(ABORT,'retention test failure'); END`);
+    assert.throws(() => store.cleanupConversationRetention(10), /retention test failure/u);
+    assert.ok(store.getConversation(project.id, first.id));
+    assert.ok(store.getConversation(project.id, second.id));
+    assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM messages WHERE conversation_id=?').get(first.id)?.count, 1);
+    assert.equal(store.events(project.id).some(event => event.type === 'conversation.purged'), false);
+    store.db.exec('DROP TRIGGER fail_retention');
+    assert.equal(store.cleanupConversationRetention(10), 2);
+  } finally { store.close(); }
 });
 
 test('confirmed permanent purge is scoped, idempotent, and preserves independent branch transcripts', async () => {

@@ -4538,7 +4538,7 @@ export class Store {
     });
   }
 
-  permanentlyDeleteConversation(projectId: string, id: string, confirmId: string): 'purged' | 'already-purged' | 'not-found' | 'not-in-trash' {
+  permanentlyDeleteConversation(projectId: string, id: string, confirmId: string): 'purged' | 'already-purged' | 'not-found' | 'not-in-trash' | 'linked-tasks' {
     if (confirmId !== id) throw new Error('INVALID_PURGE_CONFIRMATION');
     const result = this.transaction(() => {
       const conversation = this.getConversation(projectId, id);
@@ -4548,6 +4548,7 @@ export class Store {
         return prior ? 'already-purged' as const : 'not-found' as const;
       }
       if (conversation.isTemporary || conversation.deletedAt === null) return 'not-in-trash' as const;
+      if (this.hasConversationTasks(projectId, id)) return 'linked-tasks' as const;
       this.purgeConversationData(projectId, id);
       return 'purged' as const;
     });
@@ -4561,7 +4562,10 @@ export class Store {
     const trashCutoff = new Date(Date.now() - CONVERSATION_TRASH_RETENTION_MS).toISOString();
     let expiredUnboundAttachments = 0;
     const purged = this.transaction(() => {
-      const rows = this.db.prepare("SELECT project_id AS projectId,id FROM conversations WHERE (is_temporary=1 AND expires_at IS NOT NULL AND expires_at<=?) OR (is_temporary=0 AND deleted_at IS NOT NULL AND deleted_at<=?) ORDER BY COALESCE(expires_at,deleted_at),id LIMIT ?")
+      const rows = this.db.prepare(`SELECT c.project_id AS projectId,c.id FROM conversations c WHERE
+        ((c.is_temporary=1 AND c.expires_at IS NOT NULL AND c.expires_at<=?) OR (c.is_temporary=0 AND c.deleted_at IS NOT NULL AND c.deleted_at<=?))
+        AND NOT EXISTS(SELECT 1 FROM conversation_tasks ct WHERE ct.conversation_id=c.id)
+        ORDER BY COALESCE(c.expires_at,c.deleted_at),c.id LIMIT ?`)
         .all(now, trashCutoff, boundedLimit) as Array<{ projectId: string; id: string }>;
       for (const row of rows) this.purgeConversationData(row.projectId, row.id);
       const unboundCutoff = new Date(Date.now() - UNBOUND_ATTACHMENT_RETENTION_MS).toISOString();
@@ -4573,7 +4577,14 @@ export class Store {
     return purged;
   }
 
+  private hasConversationTasks(projectId: string, id: string): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM conversation_tasks ct JOIN conversations c ON c.id=ct.conversation_id
+      WHERE c.project_id=? AND c.id=? LIMIT 1`).get(projectId, id));
+  }
+
   private purgeConversationData(projectId: string, id: string): void {
+    // Deleting the conversation would cascade the link while retaining the task's copied objective.
+    if (this.hasConversationTasks(projectId, id)) throw new Error('CONVERSATION_HAS_LINKED_TASKS');
     this.scrubConversationEvents(projectId, id);
     this.removeAutomaticMemoriesForConversation(id);
     this.db.prepare('DELETE FROM memory_capture_jobs WHERE project_id=? AND conversation_id=?').run(projectId, id);

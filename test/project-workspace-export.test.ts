@@ -33,6 +33,26 @@ test('agent note exports preserve scope and metadata never includes note text', 
     assert.equal(store.exportProject(other.id)?.personalAgentMemory.length, 1);
   } finally { store.close(); }
 });
+
+test('workspace task metadata follows conversation trash and restore without leaking other projects', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Task privacy'), other = store.createProject('Other workspace');
+    const conversation = store.createConversation(project.id, 'Engineering', null, false, 'engineering');
+    const message = store.addMessage(project.id, conversation.id, 'user', 'Private engineering request');
+    const linked = store.createConversationTask(project.id, conversation.id, message.id, 'private-task');
+    const independent = store.createTask(project.id, 'Independent task');
+    const foreign = store.createTask(other.id, 'Foreign task');
+    const ids = () => exportProjectWorkspace(store, project.id, { sections: ['tasks'] })!.tasks!.map(task => task.id);
+    assert.deepEqual(new Set(ids()), new Set([linked.id, independent.id]));
+    assert.ok(!ids().includes(foreign.id));
+    store.deleteConversation(project.id, conversation.id);
+    assert.deepEqual(ids(), [independent.id]);
+    assert.ok(!store.exportProject(project.id)!.tasks.some(task => task.id === linked.id));
+    store.undeleteConversation(project.id, conversation.id);
+    assert.deepEqual(new Set(ids()), new Set([linked.id, independent.id]));
+  } finally { store.close(); }
+});
 import { createProjectWorkspaceExportApi } from '../src/project-workspace-export-api.js';
 import { createApi } from '../src/api.js';
 import { Harness } from '../src/harness.js';

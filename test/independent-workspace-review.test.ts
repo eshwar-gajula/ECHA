@@ -64,6 +64,25 @@ test('independent native review exposes unresolved relative source modules witho
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('native review gates missing JavaScript re-exports and clears after the module is captured', { skip: !addon }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-review-js-exports-'));
+  try {
+    writeFileSync(join(root, 'entry.mjs'), "export { value } from './generated.mjs';\n");
+    const identity = await captureWorkspaceDirectoryIdentity(root); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    try {
+      const review = await reviewWorkspaceEvidence(identity, capability, addon!, [], new AbortController().signal);
+      assert.ok(review.findings.some(f => f.path === 'entry.mjs' && f.line === 1 && f.rule === 'unresolved-relative-module'));
+      assert.equal(acceptsWorkspaceReview(review), false);
+      assert.doesNotMatch(JSON.stringify(review.findings), /generated/u);
+      writeFileSync(join(root, 'generated.mjs'), 'export const value = 1;\n');
+      const resolved = await reviewWorkspaceEvidence(identity, capability, addon!, [], new AbortController().signal);
+      assert.equal(resolved.findings.some(f => f.rule === 'unresolved-relative-module'), false);
+      assert.equal(acceptsWorkspaceReview(resolved), true);
+    } finally { capability.close?.(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('independent native review detects seeded VM execution and refuses acknowledgment of high findings', { skip: !addon }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'echa-independent-vm-'));
   try {

@@ -1045,7 +1045,7 @@ export function generateGatewayOpenApi() {
       [`${root}/conversations/{conversationId}/permanent`]: {
         parameters: [...projectParams, pathParameter('conversationId')],
         delete: { operationId: 'permanentlyDeleteConversation', requestBody: jsonBody(permanentConversationPurgeSchema),
-          description: 'Requires confirmId to equal the path conversation ID. Only this chat is purged; independent branch and edit copies remain and must be purged separately. Physical deletion from SQLite backups, snapshots, or retained WAL pages is not guaranteed.',
+          description: 'Requires confirmId to equal the path conversation ID. Conversations linked to engineering tasks cannot currently be purged and return 409. Only this chat is purged; independent branch and edit copies remain and must be purged separately. Physical deletion from SQLite backups, snapshots, or retained WAL pages is not guaranteed.',
           responses: { 204: { description: 'Conversation purged from the live database; repeated purge is idempotent' }, ...errors(400, 404, 409, 413) } }
       },
       [`${root}/conversations/{conversationId}/archive`]: {

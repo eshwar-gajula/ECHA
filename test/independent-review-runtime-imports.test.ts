@@ -30,3 +30,23 @@ test('runtime import findings obey review limits and omit private targets', () =
   assert.equal(findings[0]?.rule, 'unresolved-relative-module');
   assert.deepEqual(reviewWorkspaceModuleLinks({ 'entry.js': 'import("./private/hidden.js");' }), []);
 });
+
+test('review checks static JavaScript imports and re-exports against captured modules', () => {
+  const findings = reviewWorkspaceModuleLinks({
+    'src/entry.mjs': [
+      'import { missing } from "./missing.js";',
+      'export { other } from "./absent.mjs";',
+      'export * from "./present.js";',
+      'import "external-package";',
+      'import "../../outside.js";',
+      'import "./private/hidden.js";',
+    ].join('\n'),
+    'src/present.ts': 'export const present = 1;',
+    'src/private/hidden.ts': 'export const hidden = 1;',
+  });
+  assert.deepEqual(findings.map(f => [f.path, f.line, f.rule, f.severity]), [
+    ['src/entry.mjs', 1, 'unresolved-relative-module', 'review'],
+    ['src/entry.mjs', 2, 'unresolved-relative-module', 'review'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(findings), /missing\.js|absent\.mjs|hidden\.js/u);
+});

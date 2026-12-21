@@ -77,21 +77,34 @@ try {
   await read('document.querySelector("#api-token").focus()'); await client.send('Input.insertText', { text: token }, session);
   await click('.unlock-card button'); await until('document.querySelector("#workspace-chat")', 'navigation');
   await selectProject(project.id); await click('#workspace-chat');
+  await until('[...document.querySelectorAll("summary")].some(e=>e.textContent.trim()==="Transcribe a local audio file")', 'audio import disclosure');
+  await read('[...document.querySelectorAll("summary")].find(e=>e.textContent.trim()==="Transcribe a local audio file").closest("details").open=true');
   await until('document.querySelector(".audio-transcription-import")', 'audio import');
-  await read('document.querySelector(".audio-transcription-import").closest("details").open=true');
   await read('(() => { const f=window.__audioFixture={calls:0,workers:[],hold:false};const Original=window.Worker;window.Worker=class extends EventTarget {constructor(url,options){super();if(options?.name!=="echa-local-whisper")return new Original(url,options);this.closed=false;f.workers.push(this);}postMessage(m){if(m.type!=="transcribe")return;f.calls++;f.sampleRate=m.sampleRate;f.sampleCount=m.samples.byteLength/4;if(!f.hold)queueMicrotask(()=>{if(!this.closed)this.onmessage?.({data:{type:"result",requestId:m.requestId,text:"Review the audio"}})});}terminate(){this.closed=true;}};})()');
-  await setFile(invalid); await click('.audio-transcription-import input[type=checkbox]'); await button('Transcribe locally');
+  await setFile(invalid);
+  await until('document.querySelector(".audio-transcription-import [role=alert]") || document.querySelector(".audio-transcription-import")?.textContent.includes("invalid.wav")', 'invalid file selected or rejected');
+  if (!await read('Boolean(document.querySelector(".audio-transcription-import [role=alert]"))')) {
+    await click('[data-audio-consent]');
+    if (await read('!document.querySelector(".audio-import-actions button")?.disabled')) await button('Transcribe locally');
+  }
   await until('document.querySelector(".audio-transcription-import [role=alert]")', 'invalid WAV');
   assert.equal(await read('window.__audioFixture.calls'), 0);
-  await button('Clear audio and transcript');
+  if (await read('Boolean([...document.querySelectorAll(".audio-import-actions button")].find(b=>b.textContent==="Clear audio and transcript"))'))
+    await button('Clear audio and transcript');
   await setFile(source);
   await until('document.querySelector(".audio-transcription-import")?.textContent.includes("synthetic.wav")', 'file selection');
   assert.equal(await read('document.querySelector(".audio-transcription-import button").disabled'), true);
   assert.equal(await read('window.__audioFixture.calls'), 0);
-  await click('.audio-transcription-import input[type=checkbox]'); await button('Transcribe locally');
+  await click('[data-audio-consent]');
+  await click('[data-audio-range]');
+  assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false, 'Changing interval requires fresh consent');
+  await read(`(() => {const set=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);
+    e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};
+    const fields=document.querySelectorAll('.audio-import-range input');set(fields[0],'0.25');set(fields[1],'0.5');})()`);
+  await click('[data-audio-consent]'); await button('Transcribe locally');
   await until('document.querySelector(".audio-import-review textarea")', 'review');
   assert.equal(await read('window.__audioFixture.sampleRate'), 16_000);
-  assert.equal(await read('window.__audioFixture.sampleCount'), 16_000);
+  assert.equal(await read('window.__audioFixture.sampleCount'), 8_000, 'Only the selected half second reaches the worker');
   await read('document.querySelector(".audio-import-review textarea").focus()');
   await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
   await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
@@ -100,7 +113,7 @@ try {
   await until('document.querySelector("#message-draft").value === "Reviewed audio text"', 'draft updated');
   assert.deepEqual(mutations, []);
   await read('window.__audioFixture.hold=true');
-  await setFile(source); await click('.audio-transcription-import input[type=checkbox]'); await button('Transcribe locally');
+  await setFile(source); await click('[data-audio-consent]'); await button('Transcribe locally');
   await until('window.__audioFixture.calls === 2', 'held transcription');
   await button('Cancel transcription');
   await until('document.querySelector(".audio-transcription-import [role=status]")?.textContent.includes("cancelled")', 'cancel');
@@ -109,7 +122,7 @@ try {
   await selectProject(other.id);
   await click('#workspace-chat'); await until('document.querySelector(".audio-transcription-import")', 'new scope');
   assert.equal(await read('document.querySelector(".audio-import-review") === null'), true);
-  assert.equal(await read('document.querySelector(".audio-transcription-import input[type=checkbox]").checked'), false);
+  assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.deepEqual(mutations, []);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
     deterministicTranscription: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,

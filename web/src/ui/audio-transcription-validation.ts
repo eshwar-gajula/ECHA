@@ -1,6 +1,15 @@
-import { MAX_LOCAL_WAV_BYTES } from '../voice/local-wav';
+import { MAX_LOCAL_WAV_BYTES, type LocalWavRange } from '../voice/local-wav';
 
 export const MAX_IMPORTED_TRANSCRIPT = 100_000;
+
+/** Decimal seconds accepted by the interval controls, at millisecond precision. */
+export function audioImportRange(start: string, duration: string): LocalWavRange | null {
+  const decimal = /^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,3})?$/u;
+  if (!decimal.test(start) || !decimal.test(duration)) return null;
+  const startSeconds = Number(start), durationSeconds = Number(duration);
+  return startSeconds <= 86_400 && durationSeconds >= 0.25 && durationSeconds <= 60
+    ? { startSeconds, durationSeconds } : null;
+}
 
 export function isLocalWavFile(file: Pick<File, 'name' | 'size' | 'type'>): boolean {
   const mediaType = file.type.toLowerCase().split(';', 1)[0]?.trim() ?? '';

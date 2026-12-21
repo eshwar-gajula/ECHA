@@ -3246,6 +3246,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     try {
       const result = store.permanentlyDeleteConversation(projectId, conversationId, body.confirmId);
       if (result === 'purged' || result === 'already-purged') return c.body(null, 204);
+      if (result === 'linked-tasks') return c.json({ error: 'CONVERSATION_HAS_LINKED_TASKS' }, 409);
       return result === 'not-found'
         ? c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404)
         : c.json({ error: 'CONVERSATION_NOT_IN_TRASH' }, 409);

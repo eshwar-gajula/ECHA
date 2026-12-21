@@ -1,20 +1,21 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 /** Resolve the selected checkout and require a clean, independent Git worktree. */
 export function inspectCheckpointWorktree(directory) {
   if (typeof directory !== 'string' || !directory) throw new Error('CHECKPOINT_WORKTREE_REQUIRED');
-  const root = realpathSync(resolve(directory));
+  const root = realpathSync.native(resolve(directory));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)));
   env.GIT_OPTIONAL_LOCKS = '0';
   const git = (...args) => execFileSync('git', ['-C', root, ...args], {
     env, encoding: 'utf8', windowsHide: true, timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe']
   }).trim();
   try {
-    const top = realpathSync(git('rev-parse', '--show-toplevel'));
-    if (top !== root || git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none')) {
+    const top = realpathSync.native(git('rev-parse', '--show-toplevel'));
+    // Windows paths may differ in drive-letter or directory casing in Git output.
+    if (relative(root, top) !== '' || git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none')) {
       throw new Error('CHECKPOINT_WORKTREE_DIRTY');
     }
     const flags = git('ls-files', '-v', '-z');
