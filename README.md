@@ -64,7 +64,7 @@ The source includes working vertical slices and automated tests. Local model ava
 
 ## Runtime capabilities and configuration
 
-ECHA Shell is a separate integration target. The implementation records describe the current coverage and remaining acceptance work.
+ECHA includes a Windows desktop shell and a managed Windows package. The implementation records describe the current coverage and remaining acceptance work.
 
 ## Current capabilities
 
@@ -182,4 +182,4 @@ of deletion, exports, SQLite cleanup and backup copies.
 
 After `pnpm build`, run `node scripts/database-recovery.mjs backup <active-db> <new-backup-directory>` from the ECHA repository. To recover, run `node scripts/database-recovery.mjs restore <backup-directory>/echa.db <new-restore-directory>`. Start a separate ECHA instance with `ECHA_DB_PATH` pointing to the restored `echa.db` after verifying the recovered data. Destination directories must be new and on a filesystem that supports hard links. Use a private parent directory with appropriate access controls. A snapshot contains all database records, including personal data that may later be deleted from the active database. Retain or delete snapshots according to your recovery policy. Credentials stored separately via DPAPI are outside the database snapshot.
 
-The running gateway serves OpenAPI 3.1 at `GET /v1/openapi.json` with the normal ECHA authentication header. It covers task creation and reads, unresolved effect review, event listing and SSE replay. See [technology alignment](docs/implementation/TECHNOLOGY_ALIGNMENT.md) for the evidence-based ChatGPT, Codex and Dot integration status. The direct OpenAI Responses adapter is implemented but has not had live inference verified in this environment. The Codex App Server/CLI worker adapter and optional OpenAI Agents SDK remain future work; ECHA does not use or claim access to private ChatGPT or Dot internals.
+The running gateway serves OpenAPI 3.1 at `GET /v1/openapi.json` with the normal ECHA authentication header. It covers task creation and reads, unresolved effect review, event listing and SSE replay. See [technology alignment](docs/implementation/TECHNOLOGY_ALIGNMENT.md) for the evidence-based ChatGPT, Codex and Dot integration status. The direct OpenAI Responses adapter has no live inference verification in this environment. The local Codex App Server client and guarded engineering lane are implemented. Production execution remains gated on Windows sandbox readiness. The optional OpenAI Agents SDK is not integrated. ECHA does not claim access to private ChatGPT or Dot internals.
