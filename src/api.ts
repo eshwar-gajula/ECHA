@@ -1779,6 +1779,15 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     c.header('cache-control', 'no-store');
     const query = c.req.query('q') ?? '';
     if (query.length > 200) return c.json({ error: 'INVALID_MEMORY_QUERY' }, 400);
+    if (c.req.query('page') === '1') {
+      try {
+        const page = store.listMemoryPage(c.req.param('projectId'), query, c.req.query('cursor') ?? null);
+        return page ? c.json(page) : c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'INVALID_MEMORY_CURSOR') return c.json({ error: 'INVALID_MEMORY_CURSOR' }, 400);
+        throw error;
+      }
+    }
     const result = store.listMemoriesWithCount(c.req.param('projectId'), query);
     return result ? c.json(result) : c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
   });

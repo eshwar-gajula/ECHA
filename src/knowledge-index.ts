@@ -4,7 +4,7 @@ import type { FileHandle } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { KnowledgeDocumentInput, KnowledgeSearchResult, KnowledgeSyncResult, Store } from './storage.js';
-import { containsLikelySecretContent, isPrivateWorkspacePath } from './workspace-policy.js';
+import { containsLikelySecretContent, isIgnoredWorkspaceDirectory, isPrivateWorkspacePath } from './workspace-policy.js';
 
 export type KnowledgeScanLimits = {
   maxFiles: number;
@@ -42,12 +42,12 @@ function isWithin(root: string, path: string): boolean {
 
 function isIndexableName(name: string): boolean {
   const lower = name.toLocaleLowerCase();
-  if (privateBasename.test(name) || privateWords.test(name)) return false;
+  if (privateBasename.test(name) || privateWords.test(name) || isPrivateWorkspacePath(name)) return false;
   return indexedBasenames.has(lower) || indexedExtensions.has(extname(lower));
 }
 
 function isPrivateDirectory(name: string): boolean {
-  return ignoredDirectories.has(name.toLocaleLowerCase()) || privateDirectory.test(name) || privateWords.test(name);
+  return ignoredDirectories.has(name.toLocaleLowerCase()) || privateDirectory.test(name) || privateWords.test(name) || isIgnoredWorkspaceDirectory(name);
 }
 
 const containsLikelySecret = containsLikelySecretContent;

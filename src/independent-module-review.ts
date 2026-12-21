@@ -79,6 +79,32 @@ export function reviewWorkspaceModuleLinks(files: Record<string, string>, limit 
       if (findings.length >= limit) return findings;
       if (diagnostic.start !== undefined) add(diagnostic.start, 'syntax-error');
     }
+    // Dynamic imports and CommonJS require calls can reference missing local
+    // files without a TypeScript diagnostic, particularly in JavaScript or
+    // when Node declarations are unavailable. Resolve only literal paths
+    // against the same captured-only host used by the compiler.
+    const inspectRuntimeImports = (node: import('typescript-compiler').Node): void => {
+      if (findings.length >= limit) return;
+      if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]!)) {
+        const expression = node.expression;
+        const requireCall = ts.isIdentifier(expression) && expression.text === 'require';
+        // A locally declared function named require is not the Node loader.
+        const shadowed = requireCall && checker.getSymbolAtLocation(expression)?.declarations?.some(
+          declaration => sources.has(normalize(declaration.getSourceFile().fileName)));
+        if ((expression.kind === ts.SyntaxKind.ImportKeyword || (requireCall && !shadowed))) {
+          const literal = node.arguments[0] as import('typescript-compiler').StringLiteralLike;
+          if (/^\.\.?\/.+\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(literal.text) && !literal.text.includes('\\')) {
+            const target = posix.normalize(posix.join(posix.dirname(path), literal.text));
+            if (!target.startsWith('../') && isSecurityReviewPath(target) &&
+                !ts.resolveModuleName(literal.text, file.fileName, options, host).resolvedModule) {
+              add(literal.getStart(file), 'unresolved-relative-module');
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, inspectRuntimeImports);
+    };
+    inspectRuntimeImports(file);
     // JavaScript projects can use different type-checking configurations.
     // Check their syntax without claiming a project-specific type analysis.
     if (/\.(?:js|jsx|mjs|cjs)$/iu.test(path)) continue;

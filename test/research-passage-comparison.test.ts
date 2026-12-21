@@ -37,3 +37,13 @@ test('deduplicates statements and rejects invalid source bindings', () => {
   assert.throws(() => compareResearchPassages([{ ...passage('S1', ''), sha256: 'invalid' }]));
   assert.throws(() => compareResearchPassages([passage('S1', 'x'.repeat(12001))]));
 });
+
+test('different tenses and qualified statements do not establish a disagreement', () => {
+  assert.deepEqual(compareResearchPassages([
+    passage('S1', 'The service was available.\nThe feature is enabled.'),
+    passage('S2', 'The service is not available.\nThe feature is not enabled unless approved.\nThe feature is not enabled or ready.')
+  ]), []);
+  assert.equal(compareResearchPassages([
+    passage('S1', 'The service was available.'), passage('S2', 'The service was not available.')
+  ]).length, 1);
+});

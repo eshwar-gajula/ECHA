@@ -21,11 +21,26 @@ function metadata(row: SourceRow): RemoteResearchMetadata {
   const { sourceId, url, title, sha256, bytes, fetchedAt, modifiedAt, publishedAt, publicationBasis } = row;
   return { sourceId, url, title, sha256, bytes, fetchedAt, modifiedAt, publishedAt, publicationBasis };
 }
+function canonicalTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+function safeSnapshot(source: Pick<SourceRow, 'url' | 'title' | 'text' | 'sha256' | 'bytes' | 'fetchedAt' | 'modifiedAt' | 'publishedAt' | 'publicationBasis'>): boolean {
+  if (typeof source.url !== 'string' || typeof source.title !== 'string' || typeof source.text !== 'string' ||
+      !source.title.trim() || source.title.length > 200 || /[\x00-\x1f\x7f-\x9f]/u.test(source.title) ||
+      !source.text || source.text.length > 200_000 || source.text.includes('\0') ||
+      !Number.isSafeInteger(source.bytes) || source.bytes < 1 || source.bytes > 800_000 ||
+      !/^[a-f0-9]{64}$/u.test(source.sha256) || !canonicalTimestamp(source.fetchedAt) ||
+      (source.modifiedAt !== null && (!canonicalTimestamp(source.modifiedAt) || source.modifiedAt > source.fetchedAt)) ||
+      !validSnapshotPublication(source.publishedAt, source.publicationBasis, source.fetchedAt)) return false;
+  try { if (validateResearchUrl(source.url).href !== source.url) return false; } catch { return false; }
+  return !containsLikelySecretContent(source.title) && !containsLikelySecretContent(source.text) &&
+    Buffer.byteLength(source.text, 'utf8') === source.bytes &&
+    createHash('sha256').update(source.text, 'utf8').digest('hex') === source.sha256;
+}
 function verified(row: SourceRow | undefined): row is SourceRow {
-  return !!row && isRemoteResearchId(row.sourceId) && /^[a-f0-9]{64}$/u.test(row.sha256) &&
-    validSnapshotPublication(row.publishedAt, row.publicationBasis, row.fetchedAt) &&
-    Buffer.byteLength(row.text, 'utf8') === row.bytes &&
-    createHash('sha256').update(row.text, 'utf8').digest('hex') === row.sha256;
+  return !!row && isRemoteResearchId(row.sourceId) && safeSnapshot(row);
 }
 
 /** Immutable, hash-bound source versions. All operations are scoped to a project. */
@@ -36,12 +51,7 @@ export class RemoteResearchStore {
     const bytes = Buffer.byteLength(source.text, 'utf8');
     const url = validateResearchUrl(source.url).toString();
     const basis = source.publicationBasis ?? 'unknown';
-    if (!source.text || source.text.length > 200_000 || bytes > 800_000 ||
-        !validSnapshotPublication(source.publishedAt, basis, source.fetchedAt) ||
-        createHash('sha256').update(source.text, 'utf8').digest('hex') !== source.sha256 ||
-        !source.title || source.title.length > 200 || containsLikelySecretContent(source.text) ||
-        containsLikelySecretContent(source.title) || !Number.isFinite(Date.parse(source.fetchedAt)) ||
-        (source.modifiedAt !== null && !Number.isFinite(Date.parse(source.modifiedAt)))) throw new Error('RESEARCH_SOURCE_INVALID');
+    if (!safeSnapshot({ ...source, url, bytes, publicationBasis: basis })) throw new Error('RESEARCH_SOURCE_INVALID');
     db.exec('BEGIN IMMEDIATE');
     try {
       const policy = this.store.getProjectPrivacyPolicy(projectId);

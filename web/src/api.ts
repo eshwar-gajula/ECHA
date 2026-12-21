@@ -1012,6 +1012,9 @@ export function createApi(token: string) {
     memories: (projectId: string, query = '') => request<{ memories: MemoryItem[] }>(`/v1/projects/${encodeURIComponent(projectId)}/memories?q=${encodeURIComponent(query)}`),
     searchWorkspaceMemories: (projectId: string, query: string, signal?: AbortSignal) =>
       request<{ memories: MemoryItem[]; total: number }>(`/v1/projects/${encodeURIComponent(projectId)}/memories?q=${encodeURIComponent(query)}`, { signal }),
+    memoryPage: (projectId: string, query: string, cursor: string | null, signal?: AbortSignal) =>
+      request<{ memories: MemoryItem[]; nextCursor: string | null }>(`/v1/projects/${encodeURIComponent(projectId)}/memories?page=1&q=${encodeURIComponent(query)}` +
+        (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''), { signal }),
     memorySettings: (projectId: string) => request<{ settings: MemorySettings }>(`/v1/projects/${encodeURIComponent(projectId)}/memories/settings`),
     updateMemorySettings: (projectId: string, settings: MemorySettings) => request<{ settings: MemorySettings }>(`/v1/projects/${encodeURIComponent(projectId)}/memories/settings`, { method: 'PUT', body: JSON.stringify(settings) }),
     memoryCaptureStatus: (projectId: string) => request<{ status: MemoryCaptureStatus }>(`/v1/projects/${encodeURIComponent(projectId)}/memories/pipeline`),

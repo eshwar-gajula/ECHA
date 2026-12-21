@@ -24,14 +24,32 @@ export function searxngOrigin(value: string | undefined): string | undefined {
   return url.origin;
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+/** Bound transports and streams even when an adapter ignores its abort signal. */
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal, discard?: (value: T) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const abort = () => { if (!settled) { settled = true; reject(signal.reason); } };
+    signal.addEventListener('abort', abort, { once: true });
+    pending.then(value => {
+      signal.removeEventListener('abort', abort);
+      if (settled) { discard?.(value); return; }
+      settled = true; resolve(value);
+    }, error => {
+      signal.removeEventListener('abort', abort);
+      if (!settled) { settled = true; reject(error); }
+    });
+    if (signal.aborted) abort();
+  });
+}
+
+async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
   if (!response.ok || !/^application\/json(?:\s*;|$)/iu.test(response.headers.get('content-type') ?? '') || !response.body) {
-    await response.body?.cancel().catch(() => {});
+    void response.body?.cancel().catch(() => {});
     throw new Error('RESEARCH_SEARCH_UNAVAILABLE');
   }
   const declared = response.headers.get('content-length');
   if (declared && (!/^\d+$/u.test(declared) || Number(declared) > MAX_RESPONSE_BYTES)) {
-    await response.body.cancel().catch(() => {});
+    void response.body.cancel().catch(() => {});
     throw new Error('RESEARCH_SEARCH_LIMIT');
   }
   const reader = response.body.getReader();
@@ -39,16 +57,15 @@ async function boundedJson(response: Response): Promise<unknown> {
   let size = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await untilAborted(reader.read(), signal);
       if (done) break;
       size += value.byteLength;
       if (size > MAX_RESPONSE_BYTES) {
-        await reader.cancel().catch(() => {});
         throw new Error('RESEARCH_SEARCH_LIMIT');
       }
       chunks.push(value);
     }
-  } finally { reader.releaseLock(); }
+  } finally { void reader.cancel().catch(() => {}); reader.releaseLock(); }
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
   catch { throw new Error('RESEARCH_SEARCH_UNAVAILABLE'); }
 }
@@ -70,12 +87,12 @@ export async function searchSearxng(projectId: string, query: string, consent: b
   signal.throwIfAborted();
   let data: unknown;
   try {
-    const response = await (options.fetch ?? fetch)(new URL('/search', origin), {
+    const response = await untilAborted((options.fetch ?? fetch)(new URL('/search', origin), {
       method: 'POST', redirect: 'error', credentials: 'omit', signal,
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams({ q: query.trim(), format: 'json', safesearch: '1' })
-    });
-    data = await boundedJson(response);
+    }), signal, late => { void late.body?.cancel().catch(() => {}); });
+    data = await boundedJson(response, signal);
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof Error && error.message === 'RESEARCH_SEARCH_LIMIT') throw error;

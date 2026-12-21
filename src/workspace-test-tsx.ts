@@ -40,6 +40,31 @@ export function prepareWorkspaceTestTsx(files: Readonly<Record<string, string>>)
         }
         return;
       }
+      // Bundler-style projects commonly omit extensions on relative imports.
+      // Resolve exclusively against captured inputs, including directory indexes.
+      // Reject ambiguity instead of choosing a file that may differ from the
+      // project's configured resolver. Bare package imports remain untouched.
+      if (/^\.\.?(?:\/|$)/u.test(specifier) && !specifier.includes('\\') &&
+          !/[?#]/u.test(specifier) && !/\.(?:[cm]?js|[cm]?ts|tsx)$/iu.test(specifier)) {
+        const target = posix.normalize(posix.join(posix.dirname(path), specifier));
+        if (target !== '..' && !target.startsWith('../') && !target.startsWith('/')) {
+          const extensions = ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx'];
+          const base = target === '.' ? '' : target;
+          const candidates = [...(base ? extensions.map(ext => base + ext) : []),
+            ...extensions.map(ext => (base ? base + '/' : '') + 'index' + ext)];
+          const found = candidates.filter(candidate => Object.hasOwn(files, candidate));
+          if (found.length > 1) throw new Error('TEST_TSX_IMPORT_UNSUPPORTED');
+          const source = found[0];
+          if (source) {
+            if (requireCall && tsx.has(source)) throw new Error('TEST_TSX_IMPORT_UNSUPPORTED');
+            const output = tsx.get(source) ?? source;
+            const relative = posix.relative(posix.dirname(path), output);
+            const rewritten = relative.startsWith('../') ? relative : './' + relative;
+            edits.push({ start: literal.getStart(file), end: literal.end, replacement: JSON.stringify(rewritten) });
+          }
+        }
+        return;
+      }
       if (!/\.tsx$/iu.test(specifier)) return;
       if (requireCall || !/^\.\.?\//u.test(specifier) || specifier.includes('\\')) throw new Error('TEST_TSX_IMPORT_UNSUPPORTED');
       const target = posix.normalize(posix.join(posix.dirname(path), specifier));

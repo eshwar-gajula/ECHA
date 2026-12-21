@@ -53,6 +53,40 @@ export function MemoryWorkspace({ projectId, initialMemoryId = null, client = nu
   const [openError, setOpenError] = useState('');
   const [forgetTarget, setForgetTarget] = useState<string | null>(null);
   const [forgetError, setForgetError] = useState('');
+  const [olderMemories, setOlderMemories] = useState<MemoryItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null | undefined>(undefined);
+  const [pageBusy, setPageBusy] = useState(false);
+  const [pageError, setPageError] = useState('');
+  const pageRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    pageRequest.current?.abort(); pageRequest.current = null;
+    setOlderMemories([]); setNextCursor(undefined); setPageBusy(false); setPageError('');
+    return () => { pageRequest.current?.abort(); pageRequest.current = null; };
+  }, [projectId, client, appliedQuery, memories]);
+  async function loadOlder() {
+    if (!client || !projectId || pageRequest.current || nextCursor === null) return;
+    const controller = new AbortController(); pageRequest.current = controller;
+    setPageBusy(true); setPageError('');
+    try {
+      let cursor: string | null | undefined = nextCursor;
+      let firstPage: MemoryItem[] = [];
+      if (cursor === undefined) {
+        const first = await client.memoryPage(projectId, appliedQuery, null, controller.signal);
+        firstPage = first.memories; cursor = first.nextCursor;
+      }
+      const result = cursor ? await client.memoryPage(projectId, appliedQuery, cursor, controller.signal) : null;
+      if (controller.signal.aborted) return;
+      setOlderMemories(current => {
+        const seen = new Set(current.map(item => item.id));
+        return [...current, ...[...firstPage, ...(result?.memories ?? [])].filter(item => {
+          if (item.projectId !== projectId || seen.has(item.id)) return false;
+          seen.add(item.id); return true;
+        })];
+      });
+      setNextCursor(result?.nextCursor ?? null);
+    } catch { if (!controller.signal.aborted) setPageError('Could not load older memories. Try again.'); }
+    finally { if (pageRequest.current === controller) { pageRequest.current = null; setPageBusy(false); } }
+  }
   const forgetHeading = useRef<HTMLHeadingElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -78,8 +112,9 @@ export function MemoryWorkspace({ projectId, initialMemoryId = null, client = nu
     return () => controller.abort();
   }, [client, projectId, initialMemoryId]);
   useEffect(() => { if (openedMemory) focusedCard.current?.focus(); }, [openedMemory]);
+  const combinedMemories = [...memories, ...olderMemories.filter(item => item.projectId === projectId && !memories.some(first => first.id === item.id))];
   const loadedMemories = openedMemory && openedMemory.projectId === projectId
-    ? [openedMemory, ...memories.filter(item => item.id !== openedMemory.id)] : memories;
+    ? [openedMemory, ...combinedMemories.filter(item => item.id !== openedMemory.id)] : combinedMemories;
   const visibleMemories = filterSavedMemories(loadedMemories, kind, retention);
   useLayoutEffect(() => {
     const recovery = forgetRecovery.current;
@@ -228,6 +263,9 @@ export function MemoryWorkspace({ projectId, initialMemoryId = null, client = nu
         {hasFilters && <button type="button" onClick={() => { setKind('all'); setRetention('all'); searchInput.current?.focus(); }}>Clear filters</button>}
       </fieldset>
       {projectId && !loading && <p className="memory-filter-summary" role="status">Showing {visibleMemories.length} of {loadedMemories.length} loaded memories{appliedQuery ? ` for “${appliedQuery}”` : ''}.</p>}
+      {client && projectId && memories.length >= 50 && nextCursor !== null && <button type="button" disabled={pageBusy}
+        onClick={() => void loadOlder()} aria-busy={pageBusy}>{pageBusy ? 'Loading older memories…' : pageError ? 'Retry older memories' : 'Load older memories'}</button>}
+      {pageError && <p role="alert" className="memory-error">{pageError}</p>}
       {appliedQuery && <button className="memory-clear-search" type="button" disabled={busyAction !== ''} onClick={() => void clearSearch()}>Clear search</button>}
       <form className="memory-create" onSubmit={event => void create(event)}>
         <label htmlFor="memory-workspace-draft">Save a memory</label>

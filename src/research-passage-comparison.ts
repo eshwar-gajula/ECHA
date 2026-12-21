@@ -1,3 +1,5 @@
+import { copularStatement } from './research-claim-polarity.js';
+
 export type ResearchPassage = {
   sourceId: string;
   sha256: string;
@@ -16,8 +18,8 @@ export type PassageComparison = {
 };
 
 /**
- * Compare explicit, single-line copular statements with identical subjects and
- * predicates. The caller must verify each excerpt against its source hash.
+ * Compare explicit, single-line copular statements with identical subjects,
+ * tenses and predicates. The caller must verify each excerpt against its source hash.
  * This is a review aid and makes no claim about which statement is correct.
  */
 export function compareResearchPassages(passages: readonly ResearchPassage[]): PassageComparison[] {
@@ -36,15 +38,13 @@ export function compareResearchPassages(passages: readonly ResearchPassage[]): P
     for (const [index, raw] of lines.entries()) {
       // Keep full original lines as evidence. Skip complex sentences and qualifiers.
       const line = raw.trim();
-      if (line.length > 180 || /[;:!?,"“”()\[\]\/]/u.test(line)) continue;
-      const match = /^([\p{L}][\p{L}\p{N} -]{1,60}?)\s+(?:is|are|was|were)\s+(not\s+)?([\p{L}][\p{L} -]{1,70})\.?$/iu.exec(line);
-      if (!match) continue;
-      const subject = match[1]!.trim().toLocaleLowerCase('en-US').replace(/\s+/gu, ' ');
-      const predicate = match[3]!.trim().toLocaleLowerCase('en-US').replace(/\s+/gu, ' ');
-      // Avoid treating hedged, conditional or coordinated text as a binary claim.
-      if (/\b(?:may|might|could|should|must|would|if|unless|when|while|and|or|only|not|never|usually|sometimes|generally|likely|possibly)\b/u.test(subject + ' ' + predicate)) continue;
-      const polarity = match[2] ? 'negated' : 'affirmed';
-      const key = JSON.stringify([subject, predicate]);
+      // Share the conservative claim parser with citation auditing. In particular,
+      // statements about different tenses can both be true at different times.
+      const parsed = copularStatement(line);
+      if (!parsed) continue;
+      const { subject, predicate, verb } = parsed;
+      const polarity = parsed.negated ? 'negated' : 'affirmed';
+      const key = JSON.stringify([subject, verb, predicate]);
       const group = groups.get(key) ?? [];
       if (!group.some(statement => statement.support.sourceId === passage.sourceId && statement.polarity === polarity)) {
         group.push({ subject, predicate, polarity, support: { sourceId: passage.sourceId, sha256: passage.sha256,

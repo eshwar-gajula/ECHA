@@ -3994,6 +3994,36 @@ export class Store {
     return this.listMemoriesWithCount(projectId, query, limit)?.memories;
   }
 
+  /** Keyset pagination for the project library, ordered by update time and ID. */
+  listMemoryPage(projectId: string, query: string, cursor: string | null): { memories: MemoryItem[]; nextCursor: string | null } | undefined {
+    if (!this.getProject(projectId)) return undefined;
+    let boundary: [string, string] | null = null;
+    if (cursor) {
+      try {
+        if (cursor.length > 2048 || !/^[A-Za-z0-9_-]+$/u.test(cursor)) throw new Error();
+        const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+        if (!Array.isArray(value) || value.length !== 4 || value[0] !== projectId || value[1] !== query ||
+          typeof value[2] !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value[2]) ||
+          typeof value[3] !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(value[3])) throw new Error();
+        boundary = [value[2], value[3]];
+      } catch { throw new Error('INVALID_MEMORY_CURSOR'); }
+    }
+    this.pruneExpiredMemories(projectId);
+    const now = new Date().toISOString();
+    const needle = `%${query.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`;
+    const rows = this.db.prepare(`SELECT id,project_id AS projectId,content,source,memory_type AS memoryType,confidence,
+      source_message_id AS sourceMessageId,supersedes_id AS supersedesId,expires_at AS expiresAt,created_at AS createdAt,updated_at AS updatedAt,
+      revision,corrected_at AS correctedAt FROM memories WHERE project_id=? AND superseded_by IS NULL AND (expires_at IS NULL OR expires_at>?)
+      AND NOT EXISTS(SELECT 1 FROM messages sm JOIN conversations sc ON sc.id=sm.conversation_id WHERE sm.id=memories.source_message_id
+        AND (sc.is_temporary=1 OR sc.deleted_at IS NOT NULL OR (sc.expires_at IS NOT NULL AND sc.expires_at<=?)))
+      AND content LIKE ? ESCAPE '\\' AND (? IS NULL OR updated_at<? OR (updated_at=? AND id<?))
+      ORDER BY updated_at DESC,id DESC LIMIT 51`).all(projectId, now, now, needle, boundary?.[0] ?? null,
+        boundary?.[0] ?? null, boundary?.[0] ?? null, boundary?.[1] ?? null) as MemoryItem[];
+    const memories = rows.slice(0, 50), last = memories.at(-1);
+    const nextCursor = rows.length > 50 && last ? Buffer.from(JSON.stringify([projectId, query, last.updatedAt, last.id])).toString('base64url') : null;
+    return { memories, nextCursor };
+  }
+
   /** Count all active project memories, independently of the query and page limit. */
   listMemoriesWithCount(projectId: string, query = '', limit = 50): { memories: MemoryItem[]; total: number } | undefined {
     if (!this.getProject(projectId)) return undefined;

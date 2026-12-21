@@ -32,7 +32,40 @@ export function compareHistoricalText(before: string, after: string) {
       add('removed', i + 1, null, a[i]!); i++;
     } else { add('added', null, j + 1, b[j]!); j++; }
   }
-  return { lines: lines.slice(0, 500), truncated: lines.length > 500,
+  // A prefix alone can conceal every change in a long file. Preserve changed
+  // lines first, then nearby context, and retain the original order. If the
+  // changes alone exceed the limit, share space between additions and removals.
+  let visible = lines;
+  if (lines.length > 500) {
+    const distance = new Uint16Array(lines.length);
+    let nearest = 65535;
+    for (let index = 0; index < lines.length; index++) {
+      nearest = lines[index]!.kind === 'context' ? Math.min(65535, nearest + 1) : 0;
+      distance[index] = nearest;
+    }
+    nearest = 65535;
+    for (let index = lines.length - 1; index >= 0; index--) {
+      nearest = lines[index]!.kind === 'context' ? Math.min(65535, nearest + 1) : 0;
+      distance[index] = Math.min(distance[index]!, nearest);
+    }
+    const all = Array.from({ length: lines.length }, (_, index) => index);
+    const changed = all.filter(index => lines[index]!.kind !== 'context');
+    let indices: number[];
+    if (changed.length > 500) {
+      const removed = changed.filter(index => lines[index]!.kind === 'removed');
+      const added = changed.filter(index => lines[index]!.kind === 'added');
+      indices = [];
+      for (let index = 0; indices.length < 500; index++) {
+        if (index < removed.length) indices.push(removed[index]!);
+        if (indices.length < 500 && index < added.length) indices.push(added[index]!);
+      }
+    } else {
+      indices = all.sort((a, b) => distance[a]! - distance[b]! || a - b).slice(0, 500);
+    }
+    indices.sort((a, b) => a - b);
+    visible = indices.map(index => lines[index]!);
+  }
+  return { lines: visible, truncated: lines.length > 500,
     beforeEndsWithNewline: before.endsWith('\n'), afterEndsWithNewline: after.endsWith('\n') };
 }
 

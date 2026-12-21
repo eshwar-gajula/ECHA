@@ -1,7 +1,7 @@
-type CopularStatement = { subject: string; verb: string; predicate: string; negated: boolean };
+export type CopularStatement = { subject: string; verb: string; predicate: string; negated: boolean };
 
 /** Recognize a narrow literal form for review. Complex language is left to the reviewer. */
-function copularStatement(value: string): CopularStatement | undefined {
+export function copularStatement(value: string): CopularStatement | undefined {
   const line = value.normalize('NFC').trim().replace(/\.$/u, '');
   if (line.length > 180 || /[\r\n;:!?,"“”‘’()\[\]\/]/u.test(line)) return;
   const match = /^([\p{L}][\p{L}\p{N} -]{1,60}?)\s+(is|are|was|were)\s+(not\s+)?([\p{L}][\p{L}\p{N} -]{1,70})$/iu.exec(line);

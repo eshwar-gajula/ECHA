@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -58,7 +59,7 @@ test('interactive sessions enforce validation before spawning and pass only the 
   const script = 'process.stdout.write(process.env.ECHA_FIXED_TEST+":"+String(process.env.ECHA_PRIVATE_TEST))';
   let validated = false;
   const sessions = new TerminalSessions({ root, commands: { node: { executable: process.execPath, allowedArgs: () => true } },
-    validateCwd: async cwd => { assert.equal(cwd, realpathSync(root)); validated = true; },
+    validateCwd: async cwd => { assert.equal(cwd, await realpath(root)); validated = true; },
     environment: () => { assert.equal(validated, true); return { ECHA_FIXED_TEST: 'allowed' }; } });
   const previous = process.env.ECHA_PRIVATE_TEST;
   process.env.ECHA_PRIVATE_TEST = 'private';

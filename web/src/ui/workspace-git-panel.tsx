@@ -175,7 +175,7 @@ function WorkspaceGitHistory({ client, projectId, taskId }: { client: ReturnType
           <ol aria-label="Historical diff lines">{diff.data.lines.map((line, index) => <li key={index}>
             <span>{line.kind} · old {line.oldLine ?? '—'} · new {line.newLine ?? '—'} · {line.ending}</span>{' '}<code style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{line.text}</code>
           </li>)}</ol>
-          {diff.data.truncated && <p role="status">Diff limited to the first 500 lines.</p>}
+          {diff.data.truncated && <p role="status">Diff limited to 500 lines, prioritizing changes and nearby context.</p>}
         </section>}
       <button type="button" className="activity-secondary-button" disabled={!page.offset || history.isFetching}
         onClick={() => { setSelectedCommit(null); setSelectedPath(null); setPage({ offset: Math.max(0, page.offset - 20), head: history.data!.head }); }}>Previous commits</button>{' '}

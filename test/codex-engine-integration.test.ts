@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -94,7 +95,7 @@ function makeClientFactory(output: string, sourceIdentity: WorkspaceDirectoryIde
   const factory = async (options: { privacy: 'cloud-assisted'; workspaceIdentity: WorkspaceDirectoryIdentity }) => {
     assert.equal(options.privacy, 'cloud-assisted');
     assert.notEqual(options.workspaceIdentity.path, sourceIdentity.path, 'Codex must receive an isolated snapshot, not the original workspace');
-    assert.equal(realpathSync(dirname(options.workspaceIdentity.path)), realpathSync(tmpdir()));
+    assert.equal(await realpath(dirname(options.workspaceIdentity.path)), await realpath(tmpdir()));
     assert.match(basename(options.workspaceIdentity.path), /^echa-codex-snapshot-/u);
     assert.equal(readFileSync(join(options.workspaceIdentity.path, 'README.md'), 'utf8'), '# ECHA before\n');
     assert.equal(existsSync(join(options.workspaceIdentity.path, '.env')), false, 'credential files must stay outside the snapshot');
