@@ -2,6 +2,49 @@
 
 ECHA is a local-first AI workspace for conversation, personal agents and software engineering. It combines an authenticated API, a responsive web workspace, bounded agent tools and native Windows capabilities. The implementation is under active development. The full product acceptance contract remains open.
 
+## How ECHA works
+
+The workspace brings conversations, tasks, project knowledge and engineering tools together. A user can submit a task, inspect its activity and review proposed file changes before applying them. Configured models provide reasoning and responses. The gateway controls access to project data and tools.
+
+```mermaid
+flowchart TD
+  User[User] --> Web[React workspace]
+  Web -->|Authenticated HTTP and events| API[Hono gateway]
+  API --> Store[(SQLite projects and event journal)]
+  API --> Parser[Elysia document parser]
+  API --> Harness[Bounded task harness]
+  Harness --> Models[Model registry]
+  Models --> Local[Local Ollama]
+  Models --> Remote[Configured gateway and cloud providers]
+  Harness --> Tools[Validated tools and grants]
+  Tools --> Native[Windows Rust services]
+  Tools --> CDP[Direct browser CDP]
+  Tools --> MCP[Configured MCP services]
+  API --> Knowledge[Project knowledge and memory]
+  Knowledge --> Store
+  Harness --> Store
+```
+
+### From request to result
+
+1. The React workspace sends an authenticated request to the local gateway. The gateway validates the request and loads the selected project.
+2. The task harness selects an eligible model and offers only the tools allowed for that task. The registry checks provider capabilities and privacy settings.
+3. Tool calls pass through scope and permission checks. Workspace writes are proposed for review and bound to exact file contents before application.
+4. The gateway records task state and events in SQLite. The workspace reads those events to show progress, review requests and results.
+
+### Components and boundaries
+
+| Component | Role |
+| --- | --- |
+| React, TanStack Query, Radix and Tailwind | Responsive workspace, server-state queries and accessible interface controls. |
+| Hono, ElysiaJS and TypeBox | Authenticated API, document parsing and runtime request contracts. |
+| Model registry | Routes requests to configured providers using capability and privacy rules. Local-only is a routing policy and does not provide OS-level network isolation. |
+| Rust and direct CDP | Windows services support scoped filesystem, UI Automation and terminal operations. Browser tooling uses Chrome DevTools Protocol with task-specific restrictions. |
+| SQLite | Stores project state, conversations, task evidence and the event journal. |
+| MCP and project skills | Supply configured tool integrations and project guidance within the implemented permission boundaries. |
+
+The [architecture overview](docs/ARCHITECTURE.md) gives the high-level design. The [as-built architecture](docs/implementation/AS_BUILT_ARCHITECTURE.md) includes execution and trust-boundary diagrams, source links and current limitations. The [technology alignment](docs/implementation/TECHNOLOGY_ALIGNMENT.md) distinguishes implemented patterns from planned integrations.
+
 ## Explore
 
 - [Architecture overview](docs/ARCHITECTURE.md) describes the runtime, trust boundaries and source layout.
