@@ -30,7 +30,7 @@ test('final research documents preserve sources and receipt while enforcing scop
     assert.equal((await api.request(route(project.id, 2), { headers })).status, 409);
     assert.equal((await api.request(route(project.id, 3, 'exe'), { headers })).status, 400);
     assert.equal((await api.request(route(project.id, 3) + '&revision=3', { headers })).status, 400);
-    for (const format of ['pdf', 'docx']) {
+    for (const format of ['pdf', 'docx', 'pptx']) {
       const response = await api.request(route(project.id, final.revision, format), { headers });
       assert.equal(response.status, 200); assert.equal(response.headers.get('cache-control'), 'private, no-store');
       const bytes = new Uint8Array(await response.arrayBuffer());
@@ -46,7 +46,7 @@ test('final research documents preserve sources and receipt while enforcing scop
           text = pages.join('\n');
         } finally { await loading.destroy(); }
       } else {
-        text = (await parseDocument({ name: 'report.docx', bytes })).chunks.map(chunk => chunk.text).join('\n');
+        text = (await parseDocument({ name: `report.${format}`, bytes })).chunks.map(chunk => chunk.text).join('\n');
       }
       assert.match(text, /The station opened in 2024/u); assert.match(text, /example\.org\/transit/u);
       assert.match(text, new RegExp(final.receiptSha256!, 'u'));

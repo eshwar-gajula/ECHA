@@ -55,7 +55,7 @@ import { prepareRenameProposal, validRenameProposal } from './workspace-rename-p
 
 export type RunEvent = { type: 'task.started' | 'task.progress' | 'task.waiting' | 'task.completed' | 'task.failed' | 'task.blocked' | 'task.cancelled'; task: Task; detail?: string };
 export type PluginSkillSelection = { pluginId: string; skillId: string };
-export type RunOptions = { privacy: Privacy; isolatedTestsAuthorized?: boolean; securityReviewAuthorized?: boolean; reviewedVoiceRun?: boolean; engine?: 'native' | 'codex-app-server'; model?: string; providerId?: string; maxSteps?: number; signal?: AbortSignal; workspaceRoot?: string; workspaceIdentity?: WorkspaceDirectoryIdentity; approvalId?: string; pluginSkill?: PluginSkillSelection; taskId?: string; supervisorRunId?: string; recoveryPacketId?: string; synthesisPacketId?: string; background?: boolean; browserUrl?: string; browserAction?: BrowserAction; browserScreenshotConsent?: boolean; browserUpload?: BrowserUploadAction;
+export type RunOptions = { privacy: Privacy; isolatedTestsAuthorized?: boolean; securityReviewAuthorized?: boolean; reviewedVoiceRun?: boolean; engine?: 'native' | 'codex-app-server'; model?: string; providerId?: string; maxSteps?: number; signal?: AbortSignal; workspaceRoot?: string; workspaceIdentity?: WorkspaceDirectoryIdentity; approvalId?: string; pluginSkill?: PluginSkillSelection; taskId?: string; supervisorRunId?: string; recoveryPacketId?: string; synthesisPacketId?: string; background?: boolean; backgroundInstanceId?: string; browserUrl?: string; browserAction?: BrowserAction; browserScreenshotConsent?: boolean; browserUpload?: BrowserUploadAction;
   onBrowserDownload?: (file: BrowserDownloadedFile) => BrowserDownloadReceipt | undefined };
 export type VerificationClaim = WorkspaceReadClaim;
 
@@ -338,7 +338,7 @@ export class Harness {
     const taskLease = options.taskId !== undefined
       ? options.supervisorRunId
         ? this.store.claimAgentSupervisorTaskLease(projectId, options.supervisorRunId, options.taskId)
-        : this.store.claimTaskRunLease(projectId, options.taskId, { background: options.background === true, workspaceIdentity: selectedWorkspaceIdentity })
+        : this.store.claimTaskRunLease(projectId, options.taskId, { background: options.background === true, backgroundInstanceId: options.backgroundInstanceId, workspaceIdentity: selectedWorkspaceIdentity })
       : this.store.claimNextTaskLease(projectId);
     if (!taskLease) return undefined;
     const { task, leaseId } = taskLease;
@@ -416,7 +416,8 @@ export class Harness {
       }
       if (options.background) {
         const backgroundPolicy = this.store.getPersonalAgentTaskBackgroundPolicy(projectId, task.id);
-        if (!backgroundPolicy.linked || !backgroundPolicy.daemonEnabled || !backgroundPolicy.authorized ||
+        if (!this.store.ownsPersonalAgentDaemonTask(options.backgroundInstanceId, projectId, task.id, leaseId) ||
+            !backgroundPolicy.linked || !backgroundPolicy.daemonEnabled || !backgroundPolicy.authorized ||
             backgroundPolicy.currentPrivacy !== 'local-only' || backgroundPolicy.snapshotPrivacy !== 'local-only') {
           const reason = new Error('BACKGROUND_AUTHORIZATION_REVOKED');
           controller.abort(reason);

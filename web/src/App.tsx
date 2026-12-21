@@ -62,6 +62,7 @@ import { ProjectModelPreferenceControl } from './ui/project-model-preference-con
 import type { GenerativeUIAction } from './ui/generative-ui.js';
 import { parseTerminalObjectIds } from './terminal-object-input';
 import { PatchProposalVerification } from './ui/patch-proposal-verification';
+import { PatchProposalDiff } from './ui/patch-proposal-diff';
 
 const personalViews = new Set<PrimaryView>(['home', 'activity', 'tasks', 'projects', 'memory', 'artifacts', 'apps', 'inbox', 'agents', 'developer', 'settings']);
 
@@ -3852,8 +3853,8 @@ export function App() {
               {currentPatchProposal && currentPatchProposal.taskId === selectedWorkspaceTask.id && <section className="inline-form" aria-label="Patch proposal review">
                 <h3>{currentPatchProposal.operation === 'create' ? 'Proposed new file' : 'Proposed file change'}</h3><p><strong>{currentPatchProposal.path}</strong></p>
                 <p className="help-text">This proposal is bound to the current and proposed SHA-256 hashes. Review both contents before approval.</p>
-                <label htmlFor="task-patch-before">{currentPatchProposal.operation === 'create' ? 'Current state · file absent' : 'Current contents'}</label><pre id="task-patch-before" className="patch-preview">{currentPatchProposal.oldContent}</pre>
-                <label htmlFor="task-patch-after">Proposed contents</label><pre id="task-patch-after" className="patch-preview">{currentPatchProposal.newContent}</pre>
+                <PatchProposalDiff key={currentPatchProposal.id} path={currentPatchProposal.path} operation={currentPatchProposal.operation}
+                  original={currentPatchProposal.oldContent} proposed={currentPatchProposal.newContent} />
                 {activeProjectId && currentPatchProposal.state === 'pending' && !patchReviewExpired && <PatchProposalVerification
                   key={JSON.stringify([activeProjectId, activeProjectScopeRef.current.generation, currentPatchProposal.id, currentPatchProposal.originalSha256, currentPatchProposal.updatedSha256])}
                   client={client} projectId={activeProjectId} proposal={currentPatchProposal} />}
@@ -3969,8 +3970,8 @@ export function App() {
               {currentPatchProposal && <section className="inline-form" aria-label="Patch proposal preview">
                 <h3>{currentPatchProposal.operation === 'create' ? 'Proposed new file' : 'Proposed file replacement'}</h3><p><strong>{currentPatchProposal.path}</strong></p>
                 <p className="help-text">Before: {currentPatchProposal.originalSha256}<br />After: {currentPatchProposal.updatedSha256}</p>
-                <label htmlFor="developer-patch-before">Current contents</label><pre id="developer-patch-before" className="patch-preview">{currentPatchProposal.oldContent}</pre>
-                <label htmlFor="developer-patch-after">Proposed contents</label><pre id="developer-patch-after" className="patch-preview">{currentPatchProposal.newContent}</pre>
+                <PatchProposalDiff key={currentPatchProposal.id} path={currentPatchProposal.path} operation={currentPatchProposal.operation}
+                  original={currentPatchProposal.oldContent} proposed={currentPatchProposal.newContent} />
                 {activeProjectId && currentPatchProposal.state === 'pending' && !patchReviewExpired && <PatchProposalVerification
                   key={JSON.stringify([activeProjectId, activeProjectScopeRef.current.generation, currentPatchProposal.id, currentPatchProposal.originalSha256, currentPatchProposal.updatedSha256])}
                   client={client} projectId={activeProjectId} proposal={currentPatchProposal} />}

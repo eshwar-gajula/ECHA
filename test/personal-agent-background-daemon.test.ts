@@ -12,7 +12,7 @@ import { personalAgentDaemonEnvironment } from '../src/personal-agent-background
 import { Store } from '../src/storage.js';
 import { LocalDiagnostics } from '../src/local-diagnostics.js';
 
-const token = 'background-daemon-test-token-at-least-32-chars';
+const token = randomUUID();
 const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
 
 test('background daemon API is authenticated and rejects malformed or unavailable enable requests', async () => {
@@ -90,7 +90,8 @@ test('background claims are fenced by the daemon lease and revocation is visible
     const instanceId = randomUUID();
     assert.equal(worker.tryAcquirePersonalAgentDaemon(instanceId, process.pid), true);
     assert.equal(worker.tryAcquirePersonalAgentDaemon(randomUUID(), process.pid), false);
-    const claim = worker.claimTaskRunLease(project.id, task.id, { background: true });
+    assert.equal(worker.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: randomUUID() }), undefined);
+    const claim = worker.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: instanceId });
     assert.ok(claim);
     assert.equal(worker.getPersonalAgentDaemonStatus().activeTaskId, task.id);
     assert.equal(worker.getPersonalAgentDaemonStatus().activeProjectId, project.id);
@@ -122,7 +123,7 @@ test('daemon stop, failure, and stale-startup cleanup clear active task identity
     store.setPersonalAgentDaemonEnabled(true);
     const instanceId = randomUUID();
     assert.equal(store.tryAcquirePersonalAgentDaemon(instanceId, process.pid), true);
-    const claim = store.claimTaskRunLease(project.id, task.id, { background: true });
+    const claim = store.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: instanceId });
     assert.ok(claim);
 
     store.releasePersonalAgentDaemon(instanceId);
@@ -130,13 +131,14 @@ test('daemon stop, failure, and stale-startup cleanup clear active task identity
     assert.equal(stopped.running, false);
     assert.equal(stopped.activeTaskId, null);
     assert.equal(stopped.activeProjectId, null);
-    assert.equal(store.releaseTaskRunLease(project.id, task.id, claim.leaseId), true);
+    assert.equal(store.releaseTaskRunLease(project.id, task.id, claim.leaseId), false);
+    assert.equal(store.getTask(project.id, task.id)?.state, 'blocked');
 
     const second = store.createPersonalAgentTask(project.id, agent.id, 'Run before daemon failure');
     store.setPersonalAgentTaskBackgroundAllowed(project.id, agent.id, second.id, true);
     const failedInstance = randomUUID();
     assert.equal(store.tryAcquirePersonalAgentDaemon(failedInstance, process.pid), true);
-    assert.ok(store.claimTaskRunLease(project.id, second.id, { background: true }));
+    assert.ok(store.claimTaskRunLease(project.id, second.id, { background: true, backgroundInstanceId: failedInstance }));
     store.failPersonalAgentDaemon(failedInstance, 'TEST_DAEMON_FAILURE');
     const failedStatus = store.getPersonalAgentDaemonStatus();
     assert.equal(failedStatus.running, false);
@@ -150,6 +152,38 @@ test('daemon stop, failure, and stale-startup cleanup clear active task identity
     const startupFailure = store.getPersonalAgentDaemonStatus();
     assert.equal(startupFailure.activeTaskId, null);
     assert.equal(startupFailure.activeProjectId, null);
+  } finally { store.close(); }
+});
+
+test('expired or disabled daemon cannot renew, take over, or claim work with a stale identity', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Daemon lease fencing');
+    const agent = store.createPersonalAgent(project.id, { name: 'Local helper', goal: 'Preserve safe ownership' });
+    const task = store.createPersonalAgentTask(project.id, agent.id, 'Run once');
+    store.setPersonalAgentTaskBackgroundAllowed(project.id, agent.id, task.id, true);
+    store.setPersonalAgentDaemonEnabled(true);
+    const old = randomUUID(), replacement = randomUUID();
+    assert.ok(store.tryAcquirePersonalAgentDaemon(old, process.pid));
+    assert.ok(store.heartbeatPersonalAgentDaemon(old));
+    store.db.prepare('UPDATE personal_agent_daemon_runtime SET lease_expires_at=? WHERE id=1').run(new Date(Date.now() - 1000).toISOString());
+    assert.equal(store.heartbeatPersonalAgentDaemon(old), false, 'an expired lease cannot be revived');
+    assert.equal(store.tryAcquirePersonalAgentDaemon(replacement, process.pid), false, 'recovery must run first');
+    assert.ok(store.recoverExpiredPersonalAgentDaemonLease());
+    assert.ok(store.tryAcquirePersonalAgentDaemon(replacement, process.pid));
+    assert.equal(store.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: old }), undefined);
+    const claim = store.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: replacement });
+    assert.ok(claim);
+    assert.ok(store.ownsPersonalAgentDaemonTask(replacement, project.id, task.id, claim.leaseId));
+    assert.equal(store.ownsPersonalAgentDaemonTask(old, project.id, task.id, claim.leaseId), false);
+    store.releasePersonalAgentDaemon(old);
+    assert.ok(store.ownsPersonalAgentDaemonTask(replacement, project.id, task.id, claim.leaseId));
+    store.setPersonalAgentDaemonEnabled(false);
+    assert.equal(store.heartbeatPersonalAgentDaemon(replacement), false);
+    assert.equal(store.ownsPersonalAgentDaemonTask(replacement, project.id, task.id, claim.leaseId), false);
+    store.releasePersonalAgentDaemon(replacement);
+    assert.equal(store.getTask(project.id, task.id)?.state, 'blocked');
+    assert.equal(store.ownsPersonalAgentDaemonTask(replacement, project.id, task.id, claim.leaseId), false);
   } finally { store.close(); }
 });
 

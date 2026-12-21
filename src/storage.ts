@@ -2547,8 +2547,9 @@ export class Store {
       const current = this.db.prepare(`SELECT instance_id AS instanceId,status,lease_expires_at AS leaseExpiresAt
         FROM personal_agent_daemon_runtime WHERE id=1`).get() as
           { instanceId: string | null; status: string; leaseExpiresAt: string | null } | undefined;
-      const leaseValid = current?.leaseExpiresAt !== null && current?.leaseExpiresAt !== undefined && Date.parse(current.leaseExpiresAt) > now.getTime();
-      if (leaseValid && current?.instanceId !== instanceId && current?.status === 'running') return false;
+      // An expired owner may still have an active task and uncertain effects.
+      // Only the recovery path may clear that identity and quarantine its work.
+      if (current?.status === 'running') return false;
       const iso = now.toISOString();
       this.db.prepare(`UPDATE personal_agent_daemon_runtime SET instance_id=?,process_id=?,status='running',
         active_project_id=NULL,active_task_id=NULL,active_lease_id=NULL,
@@ -2561,15 +2562,39 @@ export class Store {
   heartbeatPersonalAgentDaemon(instanceId: string): boolean {
     const now = new Date();
     return this.db.prepare(`UPDATE personal_agent_daemon_runtime SET heartbeat_at=?,lease_expires_at=?,updated_at=?
-      WHERE id=1 AND instance_id=? AND status='running'`)
-      .run(now.toISOString(), new Date(now.getTime() + 10_000).toISOString(), now.toISOString(), instanceId).changes === 1;
+      WHERE id=1 AND instance_id=? AND status='running' AND lease_expires_at>?
+        AND EXISTS (SELECT 1 FROM personal_agent_daemon_settings WHERE id=1 AND enabled=1)`)
+      .run(now.toISOString(), new Date(now.getTime() + 10_000).toISOString(), now.toISOString(), instanceId, now.toISOString()).changes === 1;
+  }
+
+  ownsPersonalAgentDaemonTask(instanceId: string | undefined, projectId: string, taskId: string, leaseId: string): boolean {
+    if (!instanceId) return false;
+    const now = new Date().toISOString();
+    return Boolean(this.db.prepare(`SELECT 1 FROM personal_agent_daemon_runtime r
+      JOIN personal_agent_daemon_settings s ON s.id=1 AND s.enabled=1
+      JOIN task_run_leases l ON l.project_id=r.active_project_id AND l.task_id=r.active_task_id AND l.lease_id=r.active_lease_id
+      WHERE r.id=1 AND r.status='running' AND r.instance_id=? AND r.lease_expires_at>?
+        AND r.active_project_id=? AND r.active_task_id=? AND r.active_lease_id=? AND l.owner_id=? AND l.expires_at>?`)
+      .get(instanceId, now, projectId, taskId, leaseId, this.terminalSessionOwnerId, now));
   }
 
   releasePersonalAgentDaemon(instanceId: string): void {
     const now = new Date().toISOString();
-    this.db.prepare(`UPDATE personal_agent_daemon_runtime SET instance_id=NULL,process_id=NULL,status='stopped',
-      lease_expires_at=NULL,active_project_id=NULL,active_task_id=NULL,active_lease_id=NULL,error_code=NULL,updated_at=?
-      WHERE id=1 AND instance_id=?`).run(now, instanceId);
+    const interrupted = this.transaction(() => {
+      const active = this.db.prepare(`SELECT active_project_id AS projectId,active_task_id AS taskId,active_lease_id AS leaseId
+        FROM personal_agent_daemon_runtime WHERE id=1 AND instance_id=? AND status='running'`).get(instanceId) as
+          { projectId: string | null; taskId: string | null; leaseId: string | null } | undefined;
+      if (!active) return false;
+      if (active.projectId && active.taskId && active.leaseId) {
+        this.db.prepare('DELETE FROM task_run_leases WHERE project_id=? AND task_id=? AND lease_id=?')
+          .run(active.projectId, active.taskId, active.leaseId);
+      }
+      this.db.prepare(`UPDATE personal_agent_daemon_runtime SET instance_id=NULL,process_id=NULL,status='stopped',
+        lease_expires_at=NULL,active_project_id=NULL,active_task_id=NULL,active_lease_id=NULL,error_code=NULL,updated_at=?
+        WHERE id=1 AND instance_id=?`).run(now, instanceId);
+      return Boolean(active.projectId && active.taskId && active.leaseId);
+    });
+    if (interrupted) this.reconcileInterruptedExecution();
   }
 
   failPersonalAgentDaemon(instanceId: string, errorCode: string): boolean {
@@ -6759,12 +6784,12 @@ export class Store {
     return this.claimQueuedTaskLease(projectId);
   }
 
-  claimTaskRunLease(projectId: string, taskId: string, options: { background?: boolean; workspaceIdentity?: WorkspaceDirectoryIdentity } = {}): { task: Task; leaseId: string } | undefined {
+  claimTaskRunLease(projectId: string, taskId: string, options: { background?: boolean; backgroundInstanceId?: string; workspaceIdentity?: WorkspaceDirectoryIdentity } = {}): { task: Task; leaseId: string } | undefined {
     const required = this.getTaskWorkspaceRequirement(projectId, taskId);
     if (required?.inherited && (!options.workspaceIdentity || !sameWorkspaceDirectoryIdentity(required, options.workspaceIdentity))) {
       throw new Error('TASK_FOLLOW_UP_WORKSPACE_REQUIRED');
     }
-    return this.claimQueuedTaskLease(projectId, taskId, false, options.background === true);
+    return this.claimQueuedTaskLease(projectId, taskId, false, options.background === true, options.backgroundInstanceId);
   }
 
   claimAgentSupervisorTaskLease(projectId: string, runId: string, taskId: string): { task: Task; leaseId: string } | undefined {
@@ -6784,11 +6809,12 @@ export class Store {
     });
   }
 
-  private claimQueuedTaskLease(projectId: string, taskId?: string, supervisorClaim = false, backgroundClaim = false): { task: Task; leaseId: string } | undefined {
-    return this.transaction(() => this.claimQueuedTaskLeaseInTransaction(projectId, taskId, supervisorClaim, backgroundClaim));
+  private claimQueuedTaskLease(projectId: string, taskId?: string, supervisorClaim = false, backgroundClaim = false, backgroundInstanceId?: string): { task: Task; leaseId: string } | undefined {
+    return this.transaction(() => this.claimQueuedTaskLeaseInTransaction(projectId, taskId, supervisorClaim, backgroundClaim, backgroundInstanceId));
   }
 
-  private claimQueuedTaskLeaseInTransaction(projectId: string, taskId?: string, supervisorClaim = false, backgroundClaim = false): { task: Task; leaseId: string } | undefined {
+  private claimQueuedTaskLeaseInTransaction(projectId: string, taskId?: string, supervisorClaim = false, backgroundClaim = false, backgroundInstanceId?: string): { task: Task; leaseId: string } | undefined {
+      if (backgroundClaim && !backgroundInstanceId) return undefined;
       let queued: { id: string; revision: number } | undefined;
       if (taskId) {
         queued = this.db.prepare(`SELECT t.id,t.revision FROM tasks t WHERE t.project_id=? AND t.id=? AND t.state='queued'
@@ -6802,7 +6828,7 @@ export class Store {
               AND ba.state='active' AND ba.privacy='local-only'
               AND json_extract(bg.profile_snapshot_json,'$.privacy')='local-only'))
           AND (?=0 OR EXISTS (SELECT 1 FROM personal_agent_daemon_runtime dr WHERE dr.id=1 AND dr.status='running'
-            AND dr.lease_expires_at>? AND dr.active_task_id IS NULL))
+            AND dr.lease_expires_at>? AND dr.active_task_id IS NULL AND dr.instance_id=?))
           AND (?=0 OR NOT EXISTS (SELECT 1 FROM task_workspace_bindings b WHERE b.project_id=t.project_id AND b.task_id=t.id))
           AND NOT EXISTS (SELECT 1 FROM tool_effects e WHERE e.project_id=t.project_id AND e.task_id=t.id
             AND e.state IN ('pending','uncertain'))
@@ -6810,7 +6836,7 @@ export class Store {
             ON r.id=c.run_id AND r.project_id=c.project_id AND r.parent_task_id=c.parent_task_id
             WHERE c.project_id=t.project_id AND c.child_task_id=t.id AND c.dispatch_state IN ('queued','running')
               AND r.state IN ('queued','running','cancelling')))`)
-          .get(projectId, taskId, backgroundClaim ? 1 : 0, backgroundClaim ? 1 : 0, new Date().toISOString(),
+          .get(projectId, taskId, backgroundClaim ? 1 : 0, backgroundClaim ? 1 : 0, new Date().toISOString(), backgroundInstanceId ?? null,
             backgroundClaim ? 1 : 0, supervisorClaim ? 1 : 0) as { id: string; revision: number } | undefined;
       } else {
         queued = this.db.prepare(`SELECT t.id,t.revision FROM tasks t WHERE t.project_id=? AND t.state='queued'
@@ -6849,8 +6875,8 @@ export class Store {
           new Date(now.getTime() + TASK_RUN_LEASE_MS).toISOString(), now.toISOString());
       if (backgroundClaim) {
         const active = this.db.prepare(`UPDATE personal_agent_daemon_runtime SET active_project_id=?,active_task_id=?,active_lease_id=?,updated_at=?
-          WHERE id=1 AND status='running' AND lease_expires_at>? AND active_task_id IS NULL`)
-          .run(projectId, queued.id, leaseId, now.toISOString(), now.toISOString());
+          WHERE id=1 AND status='running' AND lease_expires_at>? AND active_task_id IS NULL AND instance_id=?`)
+          .run(projectId, queued.id, leaseId, now.toISOString(), now.toISOString(), backgroundInstanceId!);
         if (active.changes !== 1) throw new Error('BACKGROUND_DAEMON_OWNERSHIP_LOST');
       }
       this.event(projectId, 'task.transitioned', { id: queued.id, from: 'queued', to: 'running', revision: queued.revision + 1 });

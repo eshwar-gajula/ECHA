@@ -62,7 +62,7 @@ test('daemon child crash quarantines its active task and waits for explicit retr
     store.setPersonalAgentTaskBackgroundAllowed(project.id, agent.id, task.id, true);
 
     assert.equal((await manager.setEnabled(true)).running, true);
-    const lease = store.claimTaskRunLease(project.id, task.id, { background: true });
+    const lease = store.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: instanceIds.at(-1) });
     assert.ok(lease);
     const effect = store.claimToolEffect(project.id, task.id, 'fixture.externalWrite', 'a'.repeat(64), 'write-once');
     assert.equal(effect.state, 'pending');
@@ -167,7 +167,7 @@ test('daemon child exit still reconciles its task when the active lease row is a
     const task = store.createPersonalAgentTask(project.id, agent.id, 'Do not repeat an uncertain effect');
     store.setPersonalAgentTaskBackgroundAllowed(project.id, agent.id, task.id, true);
     await manager.setEnabled(true);
-    assert.ok(store.claimTaskRunLease(project.id, task.id, { background: true }));
+    assert.ok(store.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: instanceId }));
     const effect = store.claimToolEffect(project.id, task.id, 'fixture.externalWrite', 'c'.repeat(64), 'missing-task-lease');
     assert.ok(store.claimToolEffectOutboxDispatch(effect.id, 'fake-daemon-child'));
     store.db.prepare('DELETE FROM task_run_leases WHERE project_id=? AND task_id=?').run(project.id, task.id);
@@ -192,7 +192,7 @@ test('an expired daemon lease quarantines its active task before a replacement c
   const agent = store.createPersonalAgent(project.id, { name: 'Local helper', goal: 'Do not replay uncertain effects' });
   const task = store.createPersonalAgentTask(project.id, agent.id, 'Perform one action before the daemon lease expires');
   store.setPersonalAgentTaskBackgroundAllowed(project.id, agent.id, task.id, true);
-  const taskLease = store.claimTaskRunLease(project.id, task.id, { background: true });
+  const taskLease = store.claimTaskRunLease(project.id, task.id, { background: true, backgroundInstanceId: oldInstanceId });
   assert.ok(taskLease);
   assert.ok(Date.parse(store.db.prepare('SELECT expires_at AS expiresAt FROM task_run_leases WHERE task_id=?').get(task.id)?.expiresAt) > Date.now(),
     'the task run lease is still live while the shorter daemon lease expires');

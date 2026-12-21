@@ -115,8 +115,11 @@ function validateSnapshot(path: string): void {
     {
       knownTriggers.set('chat_stream_conversation_purge', { table: 'conversations',
         digest: '501192e4cfd4bd61bd462a3f57ac8a8eefe23cd5753b396d1fe9885e37ab7266' });
+      knownTriggers.set('chat_stream_conversation_readonly', { table: 'conversations',
+        digest: '0241149bc14c4b9ed8dcddcaa2f1fe7ed3b110d17714ddc4e11ae156dcec6c10' });
       const journalTables = ['chat_stream_runs', 'chat_stream_frames'];
-      if (journalTables.some(table => tableNames.has(table)) || triggers.has('chat_stream_conversation_purge')) {
+      if (journalTables.some(table => tableNames.has(table)) || triggers.has('chat_stream_conversation_purge') ||
+          triggers.has('chat_stream_conversation_readonly')) {
         const journalColumns: Record<string, string[]> = {
           chat_stream_runs: ['scope', 'id', 'fingerprint', 'state', 'sequence', 'bytes', 'expires_at', 'user_message_id', 'finalized'],
           chat_stream_frames: ['scope', 'id', 'sequence', 'frame']
@@ -127,6 +130,11 @@ function validateSnapshot(path: string): void {
           if (columns.some(column => !actual.has(column))) throw new Error('UNSUPPORTED_ECHA_DATABASE');
         }
         if (!triggers.has('chat_stream_conversation_purge')) throw new Error('UNSUPPORTED_ECHA_DATABASE');
+        const runColumns = new Set(db.prepare('PRAGMA table_info(chat_stream_runs)').all().map(row => String(row.name)));
+        if ((runColumns.has('owner_id') || runColumns.has('owner_lease_until')) &&
+            (!runColumns.has('owner_id') || !runColumns.has('owner_lease_until') || !triggers.has('chat_stream_conversation_readonly'))) {
+          throw new Error('UNSUPPORTED_ECHA_DATABASE');
+        }
       }
     }
     for (const [name, trigger] of triggers) {

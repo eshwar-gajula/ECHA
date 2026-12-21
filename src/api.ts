@@ -24,6 +24,7 @@ import { normalizeChatHistory } from './chat-history-boundary.js';
 import { ChatStreamJournal, chatRunIdPattern } from './chat-stream-journal.js';
 import { ConversationRequestLeases } from './conversation-request-leases.js';
 import { ScopedReceiptCache } from './scoped-receipt-cache.js';
+import { ProjectPrivacyLeases } from './project-privacy-leases.js';
 import { cleanNotificationLocalReceipt, listOrphanNotificationReceipts } from './notification-receipt-cleanup.js';
 import { createConversationAttachmentSchema, createConversationSchema, createMessageSchema, createPersonalAgentSchema, createPersonalAgentScheduleSchema, createProjectSchema,
   createSandboxHtmlAppSchema, editUserMessageSchema, generateGatewayOpenApi, isCreateTask, isEffectReview, isTaskTransition, isTaskVerification,
@@ -847,24 +848,9 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   const modelCapabilityDiagnostics = new ModelCapabilityDiagnostics(store.db);
   registry?.setCapabilityHistory?.((providerId, modelId, privacy, binding) =>
     modelCapabilityDiagnostics.routingEvidence(providerId, modelId, privacy, binding), () => modelCapabilityDiagnostics.hasRecords());
-  const cloudChatRequests = new Map<string, Set<AbortController>>();
+  const cloudChatRequests = new ProjectPrivacyLeases(projectId => store.getProjectPrivacyPolicy(projectId));
   const conversationRequests = new ConversationRequestLeases(writableConversation, 1000, conversationGeneration);
-  const cloudChatLease = (projectId: string | undefined, parent: AbortSignal) => {
-    if (!projectId) return { signal: parent, release: () => {} };
-    const controller = new AbortController();
-    const requests = cloudChatRequests.get(projectId) ?? new Set<AbortController>();
-    requests.add(controller);
-    cloudChatRequests.set(projectId, requests);
-    const abort = () => controller.abort(parent.reason);
-    parent.addEventListener('abort', abort, { once: true });
-    if (parent.aborted) abort();
-    const release = () => {
-      parent.removeEventListener('abort', abort);
-      requests.delete(controller);
-      if (!requests.size && cloudChatRequests.get(projectId) === requests) cloudChatRequests.delete(projectId);
-    };
-    return { signal: controller.signal, release };
-  };
+  const cloudChatLease = (projectId: string | undefined, parent: AbortSignal) => cloudChatRequests.acquire(projectId, parent);
   const mcpProjectLease = (projectId: string, transport: 'http' | 'stdio', parent: AbortSignal) => {
     if (transport === 'http' && store.getProjectPrivacyPolicy(projectId)?.privacy !== 'cloud-assisted') return null;
     return cloudChatLease(transport === 'http' ? projectId : undefined, parent);
@@ -882,7 +868,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     };
     if (conversation.signal.aborted) release();
     else conversation.signal.addEventListener('abort', release, { once: true });
-    return { signal: conversation.signal, release, check: conversation.check };
+    return { signal: conversation.signal, release, check: () => { cloud.check(); conversation.check(); } };
   };
   const mcpSubscriptions = createMcpSubscriptionApi(store, mcpProjectLease);
   const sandboxHtmlApps = new EphemeralSandboxHtmlApps();
@@ -897,7 +883,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   const calendarConnectorApi = createGoogleCalendarConnectorApi(store, calendarConnector);
   const windowsUia = windowsUiaService ?? new WindowsUiaService(undefined, undefined, undefined,
     event => store.recordWindowsUiaActionEvent(event.projectId, event.action, event.outcome));
-  app.dispose = async () => { citationReceipts.dispose(); conversationRequests.dispose(); chatJournal.dispose(); projectEventStreams.close(); terminalAdmission.close(); knowledgeRefresh.dispose(); diagnostics.setEnabled(false); for (const requests of cloudChatRequests.values()) for (const controller of requests) controller.abort(); cloudChatRequests.clear(); supervisorRuns?.dispose(); memoryPipeline.dispose(); backgroundDaemonManager?.dispose(); for (const id of terminalSessions.keys()) retireTerminalSession(id); sandboxHtmlApps.dispose(); browserDownloadVault.dispose(); windowsUia.dispose(); gitHubConnectorApi.dispose(); calendarConnectorApi.dispose(); await mcpSubscriptions.dispose(); await knowledgeRefresh.close(); };
+  app.dispose = async () => { citationReceipts.dispose(); conversationRequests.dispose(); chatJournal.dispose(); projectEventStreams.close(); terminalAdmission.close(); knowledgeRefresh.dispose(); diagnostics.setEnabled(false); cloudChatRequests.dispose(); supervisorRuns?.dispose(); memoryPipeline.dispose(); backgroundDaemonManager?.dispose(); for (const id of terminalSessions.keys()) retireTerminalSession(id); sandboxHtmlApps.dispose(); browserDownloadVault.dispose(); windowsUia.dispose(); gitHubConnectorApi.dispose(); calendarConnectorApi.dispose(); await mcpSubscriptions.dispose(); await knowledgeRefresh.close(); };
   app.use('/v1/*', async (c, next) => {
     if (c.req.path === '/v1/system/diagnostics' || c.req.path.startsWith('/v1/system/diagnostics/') ||
         /^\/v1\/projects\/[^/]+\/tasks\/[^/]+\/diagnostics$/u.test(c.req.path)) {
@@ -1503,7 +1489,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       const policy = store.setProjectPrivacyPolicy(projectId, body.revision, body.privacy);
       if (!policy) return c.json({ error: 'REVISION_CONFLICT' }, 409);
       if (policy.privacy === 'local-only') {
-        for (const controller of cloudChatRequests.get(projectId) ?? []) controller.abort(new Error('PROJECT_PRIVACY_RESTRICTED'));
+        cloudChatRequests.reconcile(projectId);
         gitHubConnector.enforceProjectPrivacy(projectId);
         calendarConnector.enforceProjectPrivacy(projectId);
       }
@@ -1795,16 +1781,18 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     let client: McpClient | undefined;
     try {
       client = await connectMcp(policy, lease.signal);
+      lease.check();
       if (!client.listTools().some(tool => tool.name === toolName)) return c.json({ error: 'MCP_TOOL_UNAVAILABLE' }, 404);
       if (!store.hasProjectPluginPermission(projectId, pluginId, 'mcp.read')) return c.json({ error: 'PLUGIN_PERMISSION_REVOKED' }, 403);
       const result = await client.callTool(toolName, body.args, lease.signal);
-      if (lease.signal.aborted) return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
+      lease.check();
       const encoded = JSON.stringify(result);
       if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > 16_384) throw new Error('PLUGIN_TOOL_RESULT_TOO_LARGE');
       store.recordProjectPluginToolEvent(projectId, pluginId, toolName, 'succeeded');
       return c.json(result);
     } catch (error) {
       try { store.recordProjectPluginToolEvent(projectId, pluginId, toolName, 'failed'); } catch { /* The permission may have been revoked while the call was running. */ }
+      if (lease.signal.reason instanceof Error && lease.signal.reason.message === 'PROJECT_PRIVACY_RESTRICTED') return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
       if (error instanceof Error && error.message === 'PLUGIN_TOOL_RESULT_TOO_LARGE') return c.json({ error: 'PLUGIN_TOOL_RESULT_TOO_LARGE' }, 502);
       if (error instanceof Error && error.message === 'MCP_ARGUMENTS_INVALID') return c.json({ error: 'MCP_ARGUMENTS_INVALID' }, 400);
       return c.json({ error: 'PLUGIN_TOOL_CALL_FAILED' }, 502);
@@ -2131,7 +2119,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     try {
       const result = await searchResearchQueries(projectId, body.queries, body.consent, { origin: searchOrigin,
         projectPrivacy: id => store.getProjectPrivacyPolicy(id)?.privacy }, lease.signal);
-      lease.signal.throwIfAborted();
+      lease.check();
       if (store.getProjectPrivacyPolicy(projectId)?.revision !== policy.revision) return c.json({ error: 'RESEARCH_PRIVACY_DENIED' }, 403);
       return c.json(result);
     } catch (error) {
@@ -2154,7 +2142,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     try {
       const results = await searchSearxng(projectId, body.query, body.consent, { origin: searchOrigin,
         projectPrivacy: id => store.getProjectPrivacyPolicy(id)?.privacy }, lease.signal);
-      lease.signal.throwIfAborted();
+      lease.check();
       if (store.getProjectPrivacyPolicy(projectId)?.revision !== policy.revision) return c.json({ error: 'RESEARCH_PRIVACY_DENIED' }, 403);
       return c.json({ results });
     } catch (error) {
@@ -2179,7 +2167,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     try {
       const source = await ingestRemoteResearchSource(projectId, body.url, body.consent,
         { projectPrivacy: id => store.getProjectPrivacyPolicy(id)?.privacy }, lease.signal);
-      lease.signal.throwIfAborted();
+      lease.check();
       return c.json({ source: remoteResearch.save(projectId, source, policy.revision) }, 201);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
@@ -2197,7 +2185,9 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       return c.json({ error: 'INVALID_RESEARCH_REQUEST' }, 400);
     const lease = cloudChatLease(projectId, c.req.raw.signal);
     try {
-      return c.json(await recheckResearchSource(store, remoteResearch, projectId, sourceId, body.sha256, body.consent, lease.signal));
+      const result = await recheckResearchSource(store, remoteResearch, projectId, sourceId, body.sha256, body.consent, lease.signal);
+      lease.check();
+      return c.json(result);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       if (lease.signal.aborted || code === 'RESEARCH_PRIVACY_DENIED') return c.json({ error: 'RESEARCH_PRIVACY_DENIED' }, 403);
@@ -2470,8 +2460,8 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const lease = mcpProjectLease(c.req.param('projectId'), policy.transport, c.req.raw.signal);
     if (!lease) return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
     let client: McpClient | undefined;
-    try { client = await connectMcp(policy, lease.signal); if (lease.signal.aborted) return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403); return c.json({ tools: client.listTools() }); }
-    catch { return c.json({ error: 'MCP_UNAVAILABLE' }, 502); }
+    try { client = await connectMcp(policy, lease.signal); lease.check(); return c.json({ tools: client.listTools() }); }
+    catch { return lease.signal.reason instanceof Error && lease.signal.reason.message === 'PROJECT_PRIVACY_RESTRICTED' ? c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403) : c.json({ error: 'MCP_UNAVAILABLE' }, 502); }
     finally { lease.release(); await client?.close(); }
   });
   app.post('/v1/projects/:projectId/mcp/tools/:name/call', async c => {
@@ -2485,8 +2475,9 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const lease = mcpProjectLease(c.req.param('projectId'), policy.transport, c.req.raw.signal);
     if (!lease) return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
     let client: McpClient | undefined;
-    try { client = await connectMcp(policy, lease.signal); const result = await client.callTool(name, args as Record<string, unknown>, lease.signal); if (lease.signal.aborted) return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403); store.recordMcpToolEvent(c.req.param('projectId'), name, 'succeeded'); return c.json(result); }
+    try { client = await connectMcp(policy, lease.signal); lease.check(); const result = await client.callTool(name, args as Record<string, unknown>, lease.signal); lease.check(); store.recordMcpToolEvent(c.req.param('projectId'), name, 'succeeded'); return c.json(result); }
     catch (error) {
+      if (lease.signal.reason instanceof Error && lease.signal.reason.message === 'PROJECT_PRIVACY_RESTRICTED') return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
       store.recordMcpToolEvent(c.req.param('projectId'), name, 'failed');
       const invalidArguments = error instanceof Error && error.message === 'MCP_ARGUMENTS_INVALID';
       if (error instanceof Error && error.message === 'MCP_CREDENTIAL_DISCLOSURE_DENIED') {
@@ -2677,6 +2668,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       return c.json({ ...normalized.response, modelProvenance: provenance ?? null, citations: normalized.citations, citationReceipt: receipt });
     } catch (error) {
       if (lease.signal.aborted && lease.signal.reason instanceof Error && lease.signal.reason.message === 'CONVERSATION_READONLY') return c.json({ error: 'CONVERSATION_READONLY' }, 409);
+      if (lease.signal.aborted && lease.signal.reason instanceof Error && lease.signal.reason.message === 'PROJECT_PRIVACY_RESTRICTED') return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
       const code = error instanceof Error ? error.message : 'MODEL_ERROR';
       if (code === 'NO_AVAILABLE_MODEL' || code === 'MODEL_UNAVAILABLE_OR_FORBIDDEN') return c.json({ error: code }, 503);
       if (code === 'LOCAL_VISION_UNAVAILABLE') return c.json({ error: code }, 503);
@@ -2886,6 +2878,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       finishDiagnosticStream(lease.signal.aborted ? 'cancelled' : 'failed');
       lease.release();
       if (lease.signal.aborted && lease.signal.reason instanceof Error && lease.signal.reason.message === 'CONVERSATION_READONLY') return c.json({ error: 'CONVERSATION_READONLY' }, 409);
+      if (lease.signal.aborted && lease.signal.reason instanceof Error && lease.signal.reason.message === 'PROJECT_PRIVACY_RESTRICTED') return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
       const code = error instanceof Error ? error.message : 'MODEL_ERROR';
       if (code === 'NO_AVAILABLE_MODEL' || code === 'MODEL_UNAVAILABLE_OR_FORBIDDEN') return c.json({ error: code }, 503);
       if (code === 'LOCAL_VISION_UNAVAILABLE') return c.json({ error: code }, 503);

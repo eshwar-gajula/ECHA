@@ -166,8 +166,40 @@ export function reviewWorkspaceModuleLinks(files: Record<string, string>, limit 
       // 2367 identifies comparisons between statically disjoint types, including
       // unreachable state checks after narrowing. Keep the compiler's location
       // and omit its message, which can contain source literals.
+      // Missing properties and invalid calls can break execution. Require a
+      // captured declaration for the receiver or callable so missing external
+      // library declarations in this bounded host do not create false findings.
+      if ([2339, 2349, 2351, 2554, 2555, 2556, 2575, 2769, 7009].includes(diagnostic.code)) {
+        let node: import('typescript-compiler').Node | undefined = nodeAt(file, diagnostic.start);
+        while (node && !ts.isSourceFile(node) && !ts.isPropertyAccessExpression(node) &&
+            !ts.isCallExpression(node) && !ts.isNewExpression(node)) node = node.parent;
+        if (node && (ts.isPropertyAccessExpression(node) || ts.isCallExpression(node) || ts.isNewExpression(node))) {
+          const expression = node.expression;
+          const symbol = checker.getSymbolAtLocation(expression);
+          const type = checker.getTypeAtLocation(expression);
+          const declaredHere = (declaration: import('typescript-compiler').Declaration) => sources.has(normalize(declaration.getSourceFile().fileName));
+          const localType = type.symbol?.declarations?.some(declaredHere) ||
+            (type.aliasSymbol?.declarations?.some(declaredHere) ?? false) ||
+            checker.getPropertiesOfType(type).some(property => property.declarations?.some(declaredHere));
+          const localCallable = checker.getSignaturesOfType(type, ts.SignatureKind.Call).some(signature => !!signature.declaration && declaredHere(signature.declaration));
+          if (ts.isPropertyAccessExpression(node) ? localType : symbol?.declarations?.some(declaredHere) || localCallable) {
+            add(diagnostic.start, 'local-type-mismatch');
+          }
+        }
+        continue;
+      }
       if ([2322, 2345, 2367].includes(diagnostic.code)) {
         add(diagnostic.start, 'local-type-mismatch');
+        continue;
+      }
+      // Temporal dead zones and reads before assignment can fail at runtime.
+      // Report only when the compiler resolves the binding to captured source.
+      if ([2448, 2450, 2454].includes(diagnostic.code)) {
+        const node = nodeAt(file, diagnostic.start);
+        const symbol = checker.getSymbolAtLocation(node);
+        if (symbol?.declarations?.some(declaration => sources.has(normalize(declaration.getSourceFile().fileName)))) {
+          add(diagnostic.start, 'local-type-mismatch');
+        }
         continue;
       }
       const rule: ModuleReviewFinding['rule'] | undefined = [2305, 2724, 2614, 1192].includes(diagnostic.code) ? 'local-missing-export'

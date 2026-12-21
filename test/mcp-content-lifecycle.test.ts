@@ -37,7 +37,7 @@ test('MCP content holds its admission lease until session cleanup completes', { 
   const project = store.createProject('Content lifecycle');
   store.setProjectPrivacyPolicy(project.id, 0, 'cloud-assisted');
   let releases = 0;
-  const api = createMcpContentApi(store, (_id, _transport, signal) => ({ signal, release: () => { releases++; } }));
+  const api = createMcpContentApi(store, (_id, _transport, signal) => ({ signal, release: () => { releases++; }, check: () => signal.throwIfAborted() }));
   const base = `/v1/projects/${project.id}/mcp/content`;
   try {
     for (const [path, body] of [[base, undefined], [base + '/read', { uri }], [base + '/prompt', { name: 'review', arguments: {} }]] as const) {

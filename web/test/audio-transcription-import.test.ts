@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_LOCAL_WAV_BYTES } from '../src/voice/local-wav.js';
-import { audioImportRange, audioTranscriptExport, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from '../src/ui/audio-transcription-validation.js';
+import { audioImportRange, audioTranscriptExport, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, MAX_TRANSCRIPT_IMPORT_BYTES, parseAudioTranscript, reviewedAudioTranscript } from '../src/ui/audio-transcription-validation.js';
 
 test('audio interval controls accept bounded decimal seconds only', () => {
   assert.deepEqual(audioImportRange('61.125', '0.25'), { startSeconds: 61.125, durationSeconds: .25 });
@@ -34,4 +34,11 @@ test('transcript export contains reviewed UTF-8 text and rejects malformed Unico
   assert.equal(await blob.text(), 'Reviewed café 🎙\nsecond line');
   for (const value of ['', 'bad\0text', '\uD800', '\uDC00', 'x'.repeat(MAX_IMPORTED_TRANSCRIPT + 1)])
     assert.equal(audioTranscriptExport(value), null);
+});
+
+test('transcript import decodes UTF-8 and normalizes line endings without accepting invalid content', () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+  assert.equal(parseAudioTranscript(encode('\uFEFF  Café 🎙\r\nSecond line\rThird  ')), 'Café 🎙\nSecond line\nThird');
+  for (const bytes of [encode(''), encode('  '), encode('bad\0text'), encode('x'.repeat(MAX_IMPORTED_TRANSCRIPT + 1)),
+    new Uint8Array([0xc3, 0x28]), new Uint8Array(MAX_TRANSCRIPT_IMPORT_BYTES + 1)]) assert.equal(parseAudioTranscript(bytes), null);
 });

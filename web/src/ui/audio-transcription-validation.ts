@@ -1,6 +1,7 @@
 import { MAX_LOCAL_WAV_BYTES, type LocalWavRange } from '../voice/local-wav';
 
 export const MAX_IMPORTED_TRANSCRIPT = 100_000;
+export const MAX_TRANSCRIPT_IMPORT_BYTES = MAX_IMPORTED_TRANSCRIPT * 4;
 
 /** Decimal seconds accepted by the interval controls, at millisecond precision. */
 export function audioImportRange(start: string, duration: string): LocalWavRange | null {
@@ -29,4 +30,13 @@ export function audioTranscriptExport(text: string): Blob | null {
   const reviewed = reviewedAudioTranscript(text);
   if (!reviewed || /[\uD800-\uDFFF]/u.test(reviewed)) return null;
   return new Blob([reviewed], { type: 'text/plain;charset=utf-8' });
+}
+
+/** Decode a bounded UTF-8 text file without silently replacing malformed bytes. */
+export function parseAudioTranscript(bytes: Uint8Array): string | null {
+  if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > MAX_TRANSCRIPT_IMPORT_BYTES) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n?/gu, '\n');
+    return /[\uD800-\uDFFF]/u.test(text) ? null : reviewedAudioTranscript(text);
+  } catch { return null; }
 }

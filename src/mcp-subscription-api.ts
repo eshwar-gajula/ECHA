@@ -4,7 +4,7 @@ import type { Store } from './storage.js';
 import { connectMcp, mcpConfigurationFromEnvironment, type McpClient } from './mcp-config.js';
 import { validResourceUri } from './mcp-resources.js';
 
-type Lease = { signal: AbortSignal; release: () => void };
+type Lease = { signal: AbortSignal; release: () => void; check: () => void };
 type Session = { projectId: string; controller: AbortController; client: McpClient; lease: Lease;
   stop: () => Promise<void>; timer: ReturnType<typeof setTimeout>; stream?: ReadableStreamDefaultController<Uint8Array>; closed: boolean; dirty: boolean };
 
@@ -56,6 +56,7 @@ export function createMcpSubscriptionApi(store: Store, acquire: (projectId: stri
       client = await connectMcp(config, lease.signal);
       stop = await client.subscribeResource(uri, () => {
         const session = sessions.get(id), stream = session?.stream;
+        try { lease.check(); } catch { void close(id); return; }
         if (!stream) { if (session) session.dirty = true; else dirty = true; return; }
         if (stream) try {
           // A slow consumer must not accumulate an unbounded notification queue.
@@ -63,7 +64,7 @@ export function createMcpSubscriptionApi(store: Store, acquire: (projectId: stri
           stream.enqueue(frame('resource-updated'));
         } catch { void close(id); }
       }, lease.signal, () => { disconnected = true; void close(id); });
-      lease.signal.throwIfAborted();
+      lease.check();
       if (disconnected) throw new Error('MCP_DISCONNECTED');
       const policy = store.getProjectPrivacyPolicy(projectId);
       if (!policy || config.transport === 'http' && policy.privacy !== 'cloud-assisted') throw new Error('PRIVACY_RESTRICTED');
@@ -84,6 +85,7 @@ export function createMcpSubscriptionApi(store: Store, acquire: (projectId: stri
   app.get('/v1/projects/:projectId/mcp/subscriptions/:id/events', c => {
     const id = c.req.param('id'), session = sessions.get(id);
     if (!session || session.projectId !== c.req.param('projectId') || session.stream) return c.json({ error: 'MCP_SUBSCRIPTION_NOT_FOUND' }, 404);
+    try { session.lease.check(); } catch { void close(id); return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403); }
     const stream = new ReadableStream<Uint8Array>({
       start(controller) { session.stream = controller; controller.enqueue(frame('connected')); if (session.dirty) { session.dirty = false; controller.enqueue(frame('resource-updated')); } },
       cancel() { void close(id); }

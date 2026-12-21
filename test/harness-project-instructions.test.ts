@@ -9,14 +9,14 @@ import { Harness } from '../src/harness.js';
 import { ModelRegistry } from '../src/models.js';
 import { Store } from '../src/storage.js';
 
-const apiToken = 'harness-project-instructions-test-token-long-enough';
+const apiToken = randomUUID();
 
 type ProviderRequest = { messages: Array<{ role: string; content: string }>; tools: Array<{ function: { name: string } }> };
 
 function testRegistry(onRequest: (url: string, request: ProviderRequest) => Response, counters?: { local: number; cloud: number }) {
   return new ModelRegistry([
     { id: 'local', kind: 'local', baseUrl: 'http://127.0.0.1:11411/v1' },
-    { id: 'cloud', kind: 'cloud-gateway', baseUrl: 'https://cloud.example/v1', apiKey: 'test-only-key' }
+    { id: 'cloud', kind: 'cloud-gateway', baseUrl: 'https://cloud.example/v1', apiKey: randomUUID() }
   ], (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith('https://cloud.example/')) counters && (counters.cloud += 1);
@@ -138,7 +138,7 @@ test('native Personal Agent, background, and supervisor tasks receive local proj
     assert.equal(store.tryAcquirePersonalAgentDaemon(daemonInstanceId, process.pid), true);
     const foreground = await harness.runNext(project.id, { privacy: 'cloud-assisted', taskId: foregroundTask.id }, () => {});
     assert.equal(foreground?.state, 'verifying');
-    const background = await harness.runNext(project.id, { privacy: 'local-only', taskId: backgroundTask.id, background: true }, () => {});
+    const background = await harness.runNext(project.id, { privacy: 'local-only', taskId: backgroundTask.id, background: true, backgroundInstanceId: daemonInstanceId }, () => {});
     assert.equal(background?.state, 'verifying');
 
     const parentTask = store.createTask(project.id, 'Coordinate a single supervisor child.');

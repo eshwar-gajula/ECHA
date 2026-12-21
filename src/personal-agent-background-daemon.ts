@@ -101,7 +101,7 @@ export class PersonalAgentBackgroundDaemon {
               const finishWorker = this.diagnostics?.startSpan('worker.execute');
               try {
                 const result = await this.harness.runNext(candidate.projectId, {
-                  privacy: 'local-only', taskId: candidate.taskId, background: true, maxSteps: 6, signal
+                  privacy: 'local-only', taskId: candidate.taskId, background: true, backgroundInstanceId: this.instanceId, maxSteps: 6, signal
                 }, (event: RunEvent) => {
                   if (event.type !== 'task.started' || started) return;
                   started = true;

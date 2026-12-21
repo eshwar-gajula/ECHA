@@ -546,7 +546,7 @@ export function createApi(token: string) {
         `/v1/projects/${encodeURIComponent(projectId)}/image-assets/${encodeURIComponent(imageId)}/analyze`,
         { method: 'POST', body: JSON.stringify(input), ...(signal ? { signal } : {}) }),
     inferenceAdmission: (signal?: AbortSignal) => request<InferenceAdmissionStatus>('/v1/system/inference-admission', { signal }),
-    downloadResearchReportDocument: (projectId: string, reportId: string, revision: number, format: 'pdf' | 'docx', signal?: AbortSignal) =>
+    downloadResearchReportDocument: (projectId: string, reportId: string, revision: number, format: 'pdf' | 'docx' | 'pptx', signal?: AbortSignal) =>
       downloadResearchReportDocument(token, projectId, reportId, revision, format, signal),
     realtimeVoiceStatus: (projectId: string, signal?: AbortSignal) =>
       request<RealtimeVoiceStatus>(`/v1/projects/${encodeURIComponent(projectId)}/realtime/status`, { signal }),

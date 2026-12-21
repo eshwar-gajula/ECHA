@@ -56,6 +56,10 @@ try {
   await until(`!!document.querySelector(${JSON.stringify(taskSelector)})`, 'task'); await click(taskSelector);
   const review = `button[aria-label=${JSON.stringify(`Review model.ts, pending, proposal ${proposal.id.slice(0, 8)}`)}]`;
   await until(`!!document.querySelector(${JSON.stringify(review)})`, 'proposal'); await click(review);
+  await until(`!!document.querySelector('[aria-label="Proposed line differences"]')`, 'line comparison');
+  assert.ok(await read<boolean>(`(() => { const diff=document.querySelector('[aria-label="Proposed line differences"]');
+    return diff?.textContent.includes('Removed 1') && diff?.textContent.includes('Added 1') &&
+      !!document.querySelector('details summary'); })()`));
   const verify = '[aria-label="Proposal verification"] button';
   await until(`!!document.querySelector(${JSON.stringify(verify)})`, 'verification control');
   await click(verify);
@@ -63,7 +67,7 @@ try {
   assert.ok(await read<boolean>("document.querySelector('[aria-label=\"New compiler errors\"]')?.textContent.includes('TS2322')"));
   assert.equal(store.getPatchProposal(project.id, proposal.id)?.state, 'pending');
   assert.equal(await readFile(join(directory, 'model.ts'), 'utf8'), original);
-  console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, compilerDiagnostic: 'TS2322', pendingUnchanged: true }));
+  console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, accessibleLineDiff: true, compilerDiagnostic: 'TS2322', pendingUnchanged: true }));
 } finally {
   page?.close(); await browser?.close(); await app?.dispose();
   if (server) { if ('closeAllConnections' in server) server.closeAllConnections(); const s = server; await new Promise<void>((ok, fail) => s.close(error => error ? fail(error) : ok())); }

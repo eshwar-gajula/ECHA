@@ -14,7 +14,9 @@ const tick = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'echa-model-coordination-'));
   const path = join(dir, 'leases.sqlite');
-  const options = { databasePath: path, leaseMs: 600, waitTimeoutMs: 2000, pollMs: 10 };
+  // These tests explicitly revoke ownership in SQLite. A realistic lease keeps
+  // slow Windows CI scheduling from impersonating an expired owner.
+  const options = { databasePath: path, leaseMs: 30_000, waitTimeoutMs: 15_000, pollMs: 10 };
   const a = new LocalInferenceCoordinator(options), b = new LocalInferenceCoordinator(options);
   const admissions = [new InferenceAdmission({ minimumFreeBytes: 0 }), new InferenceAdmission({ minimumFreeBytes: 0 })];
   return { path, a, b, admissions, cleanup() { a.close(); b.close(); admissions.forEach(x => x.dispose()); rmSync(dir, { recursive: true, force: true }); } };

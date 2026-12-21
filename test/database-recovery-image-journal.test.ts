@@ -12,6 +12,13 @@ test('backup validates the current image schema and optional journal trigger', a
   const store = new Store(path), journal = new ChatStreamJournal(store.db);
   try {
     await recoverDatabase(path, join(directory, 'valid'));
+    const readonly = store.db.prepare("SELECT sql FROM sqlite_schema WHERE name='chat_stream_conversation_readonly'").get() as { sql: string };
+    store.db.exec('DROP TRIGGER chat_stream_conversation_readonly');
+    await assert.rejects(recoverDatabase(path, join(directory, 'missing-readonly')), /UNSUPPORTED_ECHA_DATABASE/u);
+    store.db.exec('CREATE TRIGGER chat_stream_conversation_readonly AFTER UPDATE ON conversations BEGIN SELECT 1; END');
+    await assert.rejects(recoverDatabase(path, join(directory, 'bad-readonly')), /UNSUPPORTED_ECHA_DATABASE/u);
+    store.db.exec('DROP TRIGGER chat_stream_conversation_readonly');
+    store.db.exec(readonly.sql);
     store.db.exec('DROP TRIGGER chat_stream_conversation_purge; CREATE TRIGGER chat_stream_conversation_purge AFTER DELETE ON conversations BEGIN SELECT 1; END');
     await assert.rejects(recoverDatabase(path, join(directory, 'bad-trigger')), /UNSUPPORTED_ECHA_DATABASE/u);
     store.db.exec('DROP TRIGGER chat_stream_conversation_purge');

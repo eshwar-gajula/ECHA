@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { createApi } from '../src/api.js';
 import { createMcpSubscriptionApi } from '../src/mcp-subscription-api.js';
@@ -42,6 +45,25 @@ async function fixture() {
 }
 const decode = (part: ReadableStreamReadResult<Uint8Array>) => new TextDecoder().decode(part.value);
 
+test('a restored cloud policy cannot revive an older MCP watch on another gateway', { timeout: 15_000 }, async () => {
+  const server = await fixture(), dir = mkdtempSync(join(tmpdir(), 'echa-mcp-policy-')), path = join(dir, 'store.db');
+  const store = new Store(path), other = new Store(path, undefined, { recoverTerminalSessions: false });
+  const project = store.createProject('Watch'), token = randomBytes(32).toString('hex');
+  const api = createApi(store, token), headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const base = `/v1/projects/${project.id}/mcp/subscriptions`;
+  try {
+    const created = await api.request(base, { method: 'POST', headers, body: JSON.stringify({ uri }) });
+    assert.equal(created.status, 201);
+    const { id } = await created.json() as { id: string };
+    const response = await api.request(`${base}/${id}/events`, { headers });
+    const reader = response.body!.getReader(); assert.match(decode(await reader.read()), /connected/u);
+    other.setProjectPrivacyPolicy(project.id, 0, 'local-only');
+    other.setProjectPrivacyPolicy(project.id, 1, 'cloud-assisted');
+    server.update();
+    assert.equal((await reader.read()).done, true);
+  } finally { await api.dispose(); other.close(); store.close(); await server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('gateway authenticates, enforces privacy and allowlist, streams updates, and revokes active watches', async () => {
   const server = await fixture(), store = new Store(':memory:'), token = randomBytes(32).toString('hex');
   const project = store.createProject('Watch'), other = store.createProject('Other');
@@ -78,7 +100,7 @@ test('gateway authenticates, enforces privacy and allowlist, streams updates, an
 test('watch expires and releases upstream subscription; cancellation closes an attached stream', async () => {
   const server = await fixture(), store = new Store(':memory:'), project = store.createProject('Expiry');
   store.setProjectPrivacyPolicy(project.id, 0, 'cloud-assisted');
-  const api = createMcpSubscriptionApi(store, (_id, _transport, signal) => ({ signal, release() {} }), 80);
+  const api = createMcpSubscriptionApi(store, (_id, _transport, signal) => ({ signal, release() {}, check: () => signal.throwIfAborted() }), 80);
   const base = `/v1/projects/${project.id}/mcp/subscriptions`;
   const create = () => api.app.request(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uri }) });
   try {

@@ -3,7 +3,7 @@ import { LOCAL_SPEECH_SAMPLE_RATE } from '../voice/audio';
 import { createLocalSpeechRecognizer } from '../voice/local-speech';
 import { normalizeLocalWav, selectLocalWavPreview } from '../voice/local-wav';
 import { Button } from './button';
-import { audioImportRange, audioTranscriptExport, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from './audio-transcription-validation';
+import { audioImportRange, audioTranscriptExport, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, MAX_TRANSCRIPT_IMPORT_BYTES, parseAudioTranscript, reviewedAudioTranscript } from './audio-transcription-validation';
 import { createLocalAudioPreview } from './local-audio-preview';
 import { watchCapturePageVisibility } from './media-capture-session';
 import { localSpeechPlayback } from '../voice/speech-playback';
@@ -46,6 +46,9 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   const range = audioImportRange(start, duration);
   const [busy, setBusy] = useState(false);
   const [transcript, setTranscript] = useState('');
+  const transcriptInput = useRef<HTMLInputElement>(null);
+  const transcriptImport = useRef(0);
+  const [transcriptImportError, setTranscriptImportError] = useState('');
   const [captionRequested, setCaptionRequested] = useState(false);
   const [captions, setCaptions] = useState<{ cues: SpeechCaption[]; duration: number } | null>(null);
   const [status, setStatus] = useState('');
@@ -55,6 +58,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
 
   useEffect(() => {
     function release() {
+      transcriptImport.current++;
       if (audio.current) { localSpeechPlayback.stopped(audio.current); audio.current.pause(); audio.current.removeAttribute('src'); audio.current.load(); }
       if (intervalAudio.current) { localSpeechPlayback.stopped(intervalAudio.current); intervalAudio.current.pause(); intervalAudio.current.removeAttribute('src'); intervalAudio.current.load(); }
       intervalOperation.current?.abort(); intervalOperation.current = null; intervalOwner.clear();
@@ -122,12 +126,14 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     setBusy(false);
   }
   function clear() {
+    transcriptImport.current++; setTranscriptImportError('');
     setCaptions(null); setCaptionRequested(false);
     stop(); clearPreview(); clearIntervalPreview(); setFile(null); setConsent(false); setTranscript(''); setError(''); setStatus('Audio and transcript cleared.');
     setUseRange(false); setStart('0'); setDuration('60');
     if (input.current) input.current.value = '';
   }
   function select(next: File | undefined) {
+    transcriptImport.current++; setTranscriptImportError('');
     setCaptions(null); setCaptionRequested(false);
     stop(); clearPreview(); clearIntervalPreview(); setFile(null); setConsent(false); setTranscript(''); setStatus(''); setError('');
     setUseRange(false); setStart('0'); setDuration('60');
@@ -141,6 +147,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     catch { setError('Could not preview this audio file. Choose another file.'); }
   }
   async function transcribe() {
+    transcriptImport.current++; setTranscriptImportError('');
     if (!available || !file || !consent || (useRange && !range) || session.current) return;
     audio.current?.pause(); clearIntervalPreview();
     const controller = new AbortController();
@@ -178,6 +185,26 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     }
   }
   const reviewed = reviewedAudioTranscript(transcript);
+  async function importTranscript(file: File | undefined) {
+    const current = ++transcriptImport.current;
+    setTranscriptImportError('');
+    if (!available || !file) return;
+    let bytes: Uint8Array | undefined;
+    try {
+      if (!/\.txt$/iu.test(file.name) || !file.size || file.size > MAX_TRANSCRIPT_IMPORT_BYTES ||
+          !['', 'text/plain', 'application/octet-stream'].includes(file.type.toLowerCase().split(';')[0]!)) throw new Error('INVALID');
+      bytes = new Uint8Array(await file.arrayBuffer());
+      if (current !== transcriptImport.current) return;
+      const text = parseAudioTranscript(bytes);
+      if (!text) throw new Error('INVALID');
+      setTranscript(text); setStatus('Transcript imported locally. Review it before exporting or adding it to the draft.');
+    } catch {
+      if (current === transcriptImport.current) setTranscriptImportError('Choose a valid UTF-8 TXT file within the transcript size limit. Existing text was preserved.');
+    } finally {
+      bytes?.fill(0);
+      if (current === transcriptImport.current && transcriptInput.current) transcriptInput.current.value = '';
+    }
+  }
   function downloadTranscript() {
     if (!available) return;
     const blob = audioTranscriptExport(transcript);
@@ -274,7 +301,11 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     {transcript && <div className="audio-import-review">
       <label htmlFor={id + '-transcript'}>Review transcript</label>
       <textarea id={id + '-transcript'} value={transcript} maxLength={MAX_IMPORTED_TRANSCRIPT}
-        aria-invalid={!reviewed} onChange={event => setTranscript(event.target.value)} />
+        aria-invalid={!reviewed} onChange={event => { transcriptImport.current++; setTranscript(event.target.value); setTranscriptImportError(''); }} />
+      <label htmlFor={id + '-transcript-import'}>Import reviewed text (UTF-8 TXT)</label>
+      <input ref={transcriptInput} id={id + '-transcript-import'} type="file" accept=".txt,text/plain" disabled={!available || busy}
+        onChange={event => void importTranscript(event.target.files?.[0])} />
+      {transcriptImportError && <p role="alert">{transcriptImportError}</p>}
       <Button variant="outline" disabled={!available || !reviewed} onClick={downloadTranscript}>Download reviewed transcript (TXT)</Button>
       {captions && <><p>Captions use the original recognition and are timed from the start of the selected audio. Editing the transcript does not change caption text.</p>
         <details><summary>Review original caption text and timing</summary><pre>{speechWebVtt(captions.cues, captions.duration)}</pre></details>

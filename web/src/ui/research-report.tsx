@@ -166,7 +166,7 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
     setMessage('Saved final report downloaded.');
   }
 
-  async function downloadDocument(format: 'pdf' | 'docx') {
+  async function downloadDocument(format: 'pdf' | 'docx' | 'pptx') {
     if (!client || !saved || saved.state !== 'final' || !saved.receiptSha256 || pending.current) return;
     const controller = new AbortController(); pending.current = controller; setBusy(true); setMessage('');
     try {
@@ -257,7 +257,8 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
     {saved?.state === 'final' && <div role="group" aria-label="Download final report">
       <Button type="button" variant="outline" disabled={busy} onClick={downloadSaved}>Download saved final receipt</Button>{' '}
       <Button type="button" variant="outline" disabled={busy} onClick={() => void downloadDocument('pdf')}>Download report PDF</Button>{' '}
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void downloadDocument('docx')}>Download report DOCX</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void downloadDocument('docx')}>Download report DOCX</Button>{' '}
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void downloadDocument('pptx')}>Download report PPTX</Button>
     </div>}
     {reports && (reports.length ? <ul aria-label="Saved research reports">{reports.map(report => <li key={report.id}>
       {report.title} · revision {report.revision} · {report.state}{' '}

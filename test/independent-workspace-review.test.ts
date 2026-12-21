@@ -20,6 +20,45 @@ import { acceptsWorkspaceReview } from '../src/workspace-review-gate.js';
 
 const addon = loadNativeWorkspaceAddon();
 
+test('native review blocks captured reads before assignment until the binding is initialized', { skip: !addon }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-review-initialization-'));
+  try {
+    writeFileSync(join(root, 'state.ts'), 'export function load(flag: boolean) { let value: number; if (flag) value = 1; return value; }');
+    const identity = await captureWorkspaceDirectoryIdentity(root); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    try {
+      const result = await reviewWorkspaceEvidence(identity, capability, addon!, [], new AbortController().signal);
+      assert.ok(result.findings.some(f => f.path === 'state.ts' && f.rule === 'local-type-mismatch'));
+      assert.equal(acceptsWorkspaceReview(result), false);
+      writeFileSync(join(root, 'state.ts'), 'export function load(flag: boolean) { let value = 0; if (flag) value = 1; return value; }');
+      assert.equal(acceptsWorkspaceReview(await reviewWorkspaceEvidence(identity, capability, addon!, [], new AbortController().signal)), true);
+    } finally { capability.close?.(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('native review carries local call and property defects into the acceptance gate', { skip: !addon }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-review-local-calls-'));
+  try {
+    writeFileSync(join(root, 'app.ts'), [
+      'const settings: { enabled: boolean } = { enabled: true };',
+      'export const missing = settings.missing;',
+      'function add(a: number, b: number) { return a + b; }',
+      'export const incorrect = add(1);'
+    ].join('\n'));
+    const identity = await captureWorkspaceDirectoryIdentity(root); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    try {
+      const result = await reviewWorkspaceEvidence(identity, capability, addon!, [], new AbortController().signal);
+      for (const line of [2, 4]) assert.ok(result.findings.some(f => f.path === 'app.ts' && f.line === line && f.rule === 'local-type-mismatch'));
+      assert.equal(acceptsWorkspaceReview(result), false);
+      assert.doesNotMatch(JSON.stringify(result.findings), /settings|enabled|add\(1\)/u);
+      writeFileSync(join(root, 'app.ts'), 'export const valid = 1;');
+      const fixed = await reviewWorkspaceEvidence(identity, capability, addon!, [], new AbortController().signal);
+      assert.equal(acceptsWorkspaceReview(fixed), true);
+    } finally { capability.close?.(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('native independent reviewer carries control-flow defects through the review gate', { skip: !addon }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'echa-review-control-'));
   try {
@@ -241,8 +280,8 @@ test('independent review checks captured sources and evidence freshness without 
 test('independent review API requires authentication and a project-bound workspace', { skip: !addon }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'echa-independent-api-'));
   const previous = process.env.ECHA_WORKSPACE_ROOT;
-  const store = new Store(':memory:'), token = randomBytes(32).toString('hex'), registry = new ModelRegistry([]);
-  const app = createApi(store, token, registry, undefined, new Harness(store, registry, root, undefined, undefined, addon!));
+  const store = new Store(':memory:'), fixtureAuth = randomBytes(32).toString('hex'), registry = new ModelRegistry([]);
+  const app = createApi(store, fixtureAuth, registry, undefined, new Harness(store, registry, root, undefined, undefined, addon!));
   try {
     process.env.ECHA_WORKSPACE_ROOT = root;
     writeFileSync(join(root, 'index.ts'), 'export const value = 1;');
@@ -252,7 +291,7 @@ test('independent review API requires authentication and a project-bound workspa
     const identity = await captureWorkspaceDirectoryIdentity(root); assert.ok(identity);
     store.setTaskWorkspaceIdentity(project.id, task.id, identity);
     const url = `/v1/projects/${project.id}/tasks/${task.id}/workspace/independent-review`;
-    const headers = { authorization: `Bearer ${token}` };
+    const headers = { authorization: `Bearer ${fixtureAuth}` };
     assert.equal((await app.request(url, { method: 'POST' })).status, 401);
     assert.equal((await app.request(url.replace(project.id, other.id), { method: 'POST', headers })).status, 404);
     assert.equal((await app.request(url + '?path=outside', { method: 'POST', headers })).status, 400);

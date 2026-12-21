@@ -21,6 +21,8 @@ let failure: unknown;
 try {
   const source = join(directory, 'synthetic.wav'), invalid = join(directory, 'invalid.wav');
   const captionsImport = join(directory, 'edited.vtt'), invalidCaptions = join(directory, 'invalid.vtt');
+  const transcriptImport = join(directory, 'review.txt'), invalidTranscript = join(directory, 'bad.txt');
+  await writeFile(transcriptImport, 'Imported reviewed text'); await writeFile(invalidTranscript, Buffer.from([0xc3, 0x28]));
   await writeFile(captionsImport, 'WEBVTT\n\n1\n00:00:00.100 --> 00:00:00.400\nImported caption\n');
   await writeFile(invalidCaptions, 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nToo long\n');
   const rate = 16_000, frames = rate, wav = Buffer.alloc(44 + frames * 2);
@@ -157,6 +159,19 @@ try {
   await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
   await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
   await client.send('Input.insertText', { text: 'Reviewed audio text' }, session);
+  async function setTranscriptFile(path: string) {
+    const doc = await client.send('DOM.getDocument', {}, session);
+    const input = await client.send('DOM.querySelector', { nodeId: (doc.root as { nodeId: number }).nodeId, selector: '.audio-import-review input[type=file]' }, session);
+    assert.ok(input.nodeId); await client.send('DOM.setFileInputFiles', { nodeId: input.nodeId, files: [path] }, session);
+  }
+  await setTranscriptFile(invalidTranscript);
+  await until("document.querySelector('.audio-import-review [role=alert]')?.textContent.includes('valid UTF-8')", 'invalid transcript import');
+  assert.equal(await read("document.querySelector('.audio-import-review textarea').value"), 'Reviewed audio text');
+  await setTranscriptFile(transcriptImport);
+  await until("document.querySelector('.audio-import-review textarea')?.value === 'Imported reviewed text'", 'valid transcript import');
+  await read(`(() => {const e=document.querySelector('.audio-import-review textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'Reviewed audio text');
+    e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   downloadedName = '';
   await button('Download reviewed transcript (TXT)');
   for (let i = 0; i < 200 && !downloadedName; i++) await delay(100);
@@ -233,7 +248,7 @@ try {
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.deepEqual(mutations, []);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
-    deterministicTranscription: true, intervalPreview: true, intervalSeeking: true, captionAudition: true, explicitIntervalDownload: true, reviewedTextDownload: true, webvttDownload: true, editedCaptions: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
+    deterministicTranscription: true, intervalPreview: true, intervalSeeking: true, captionAudition: true, explicitIntervalDownload: true, reviewedTextDownload: true, transcriptImport: true, webvttDownload: true, editedCaptions: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
     scopeCleanup: true, audioUploads: 0, limitation: 'Real speech recognition and physical microphones were not tested.' }));
 } catch (error) { failure = error; }
 finally {

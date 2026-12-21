@@ -2,6 +2,43 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reviewWorkspaceModuleLinks } from '../src/independent-module-review.js';
 
+test('captured local call and property defects are reported without exposing source text', () => {
+  const findings = reviewWorkspaceModuleLinks({ 'app.ts': [
+    'const settings: { enabled: boolean } = { enabled: true };',
+    'export const missing = settings.missing;',
+    'function add(a: number, b: number) { return a + b; }',
+    'export const incorrect = add(1);',
+    'const value = (a: number) => a;',
+    'export const invalid = value(1, 2);'
+  ].join('\n') });
+  for (const line of [2, 4, 6]) assert.ok(findings.some(f => f.line === line && f.rule === 'local-type-mismatch'), `line ${line}`);
+  assert.doesNotMatch(JSON.stringify(findings), /settings|enabled|incorrect|add\(1\)/u);
+});
+
+test('missing external library types do not become local call findings', () => {
+  const findings = reviewWorkspaceModuleLinks({ 'app.ts': [
+    "import { external } from 'unavailable-package';", 'external(1);',
+    'const list = [1, 2];', 'list.map(x => x);'
+  ].join('\n') });
+  assert.equal(findings.some(f => f.rule === 'local-type-mismatch'), false);
+});
+
+test('review detects captured bindings read before declaration or assignment', () => {
+  const findings = reviewWorkspaceModuleLinks({ 'app.ts': [
+    'export function load(flag: boolean) {',
+    '  let result: number;',
+    '  if (flag) result = 1;',
+    '  return result;',
+    '}',
+    'export const early = later;',
+    'const later = 2;',
+    'export function safe(flag: boolean) { let result = 0; if (flag) result = 1; return result; }'
+  ].join('\n') });
+  for (const line of [4, 6]) assert.ok(findings.some(f => f.line === line && f.rule === 'local-type-mismatch'));
+  assert.equal(findings.some(f => f.line === 8), false);
+  assert.doesNotMatch(JSON.stringify(findings), /result|later|flag/u);
+});
+
 test('review detects missing local exports and type/value contract errors with source lines', () => {
   const findings = reviewWorkspaceModuleLinks({
     'src/model.ts': 'export interface Shape { size: number }; export const value = 1;',

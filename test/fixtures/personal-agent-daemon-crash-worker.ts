@@ -11,7 +11,7 @@ if (!databasePath || !instanceId || !projectId || !taskId || !externalPath) thro
 
 const store = new Store(databasePath);
 if (!store.tryAcquirePersonalAgentDaemon(instanceId, process.pid)) throw new Error('CRASH_TEST_DAEMON_LEASE_DENIED');
-const lease = store.claimTaskRunLease(projectId, taskId, { background: true });
+const lease = store.claimTaskRunLease(projectId, taskId, { background: true, backgroundInstanceId: instanceId });
 if (!lease) throw new Error('CRASH_TEST_TASK_CLAIM_DENIED');
 const effect = store.claimToolEffect(projectId, taskId, 'fixture.externalWrite', 'd'.repeat(64), 'real-child-crash-effect');
 if (effect.state !== 'pending') throw new Error('CRASH_TEST_EFFECT_NOT_PENDING');

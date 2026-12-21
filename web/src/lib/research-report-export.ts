@@ -2,9 +2,9 @@ import { ApiError } from '../api';
 
 /** Read and verify the bounded document returned for this exact final revision. */
 export async function downloadResearchReportDocument(token: string, projectId: string, reportId: string, revision: number,
-  format: 'pdf' | 'docx', signal?: AbortSignal): Promise<{ blob: Blob; fileName: string }> {
+  format: 'pdf' | 'docx' | 'pptx', signal?: AbortSignal): Promise<{ blob: Blob; fileName: string }> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(reportId) ||
-      !Number.isSafeInteger(revision) || revision < 1 || revision > 2147483647 || !['pdf', 'docx'].includes(format)) {
+      !Number.isSafeInteger(revision) || revision < 1 || revision > 2147483647 || !['pdf', 'docx', 'pptx'].includes(format)) {
     throw new ApiError(400, 'INVALID_RESEARCH_EXPORT');
   }
   const response = await fetch(`/v1/projects/${encodeURIComponent(projectId)}/research/reports/${reportId}/export/${format}?revision=${revision}`, {
@@ -15,7 +15,8 @@ export async function downloadResearchReportDocument(token: string, projectId: s
     throw new ApiError(response.status, body && typeof body === 'object' && 'error' in body && typeof body.error === 'string' ? body.error : `HTTP_${response.status}`);
   }
   const invalid = () => new ApiError(502, 'RESEARCH_EXPORT_INVALID');
-  const media = format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const media = format === 'pdf' ? 'application/pdf' : format === 'docx'
+    ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
   const fileName = `echa-research-${reportId.slice(0, 8)}-r${revision}.${format}`;
   const length = response.headers.get('content-length') ?? '', digest = response.headers.get('x-echa-content-sha256') ?? '';
   if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== media ||
@@ -30,7 +31,12 @@ export async function downloadResearchReportDocument(token: string, projectId: s
       const part = await reader.read();
       if (part.done) break;
       received += part.value.byteLength;
-      if (received > Number(length)) { await reader.cancel(); throw invalid(); }
+      if (received > Number(length)) {
+        // A stream's underlying cancellation may never settle. Reject the
+        // invalid response immediately and allow cleanup to finish separately.
+        void reader.cancel().catch(() => {});
+        throw invalid();
+      }
       chunks.push(Uint8Array.from(part.value).buffer);
     }
   } finally { reader.releaseLock(); }
