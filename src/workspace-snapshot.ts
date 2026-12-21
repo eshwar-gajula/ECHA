@@ -4,7 +4,7 @@ import type { NativeWorkspaceAddon, NativeWorkspaceRoot } from './native-workspa
 import type { WorkspaceDirectoryIdentity } from './workspace-boundary.js';
 import { isWorkspaceTestFixturePath } from './workspace-test-fixtures.js';
 
-export type WorkspaceSnapshotKind = 'typescript' | 'node-tests';
+export type WorkspaceSnapshotKind = 'typescript' | 'node-tests' | 'symbols';
 export type WorkspaceSnapshot = { files: Record<string, string>; count: number; truncated: boolean; fingerprint: string };
 
 /** Capture exactly the bounded, policy-filtered inputs consumed by the corresponding runner. */
@@ -24,6 +24,7 @@ export async function captureWorkspaceSnapshot(identity: WorkspaceDirectoryIdent
         continue;
       }
       const relevant = kind === 'typescript' ? /\.(?:ts|tsx|mts|cts)$/iu.test(entry.path)
+        : kind === 'symbols' ? /\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts)$/iu.test(entry.path)
         : /\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(entry.path) || isWorkspaceTestFixturePath(entry.path);
       if (!relevant) continue;
       if ((kind === 'node-tests' && !/^[a-zA-Z0-9_. /-]+$/u.test(entry.path)) || hashes.length >= 128 ||

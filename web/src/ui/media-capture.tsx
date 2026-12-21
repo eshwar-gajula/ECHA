@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './button';
+import type { createProjectImageAssetsClient } from '../project-image-assets';
+import { SaveProjectImage } from './project-image-library';
 import { captureDimensions, createCaptureReview, createCaptureSession, MAX_CAPTURE_BYTES, watchCapturePageVisibility, type CaptureKind } from './media-capture-session';
 
 export type MediaCaptureProps = {
   /** Change whenever the project or conversation changes. */
   scopeId: string | null;
   disabled?: boolean;
+  projectId?: string | null;
+  assetClient?: ReturnType<typeof createProjectImageAssetsClient> | null;
   /** Stages one file in the caller's draft. The caller controls any later upload. */
   onCapture: (file: File, kind: CaptureKind) => void;
 };
@@ -14,7 +18,7 @@ export function MediaCapture(props: MediaCaptureProps) {
   return <CaptureControls key={JSON.stringify(props.scopeId)} {...props} />;
 }
 
-function CaptureControls({ scopeId, disabled = false, onCapture }: MediaCaptureProps) {
+function CaptureControls({ scopeId, disabled = false, projectId, assetClient, onCapture }: MediaCaptureProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [kind, setKind] = useState<CaptureKind | null>(null);
   const [state, setState] = useState<'idle' | 'requesting' | 'preview' | 'capturing' | 'review'>('idle');
@@ -140,6 +144,7 @@ function CaptureControls({ scopeId, disabled = false, onCapture }: MediaCaptureP
     setMessage('Image added to the draft. Review it before sending.');
     requestAnimationFrame(() => (current.kind === 'camera' ? cameraButton : screenButton).current?.focus());
   }
+  const reviewed = review.get();
   return <section className="media-capture" aria-label="Capture an image for the draft">
     <p>Choose a camera or screen to preview. Review one captured image before adding it to the draft. Your browser asks for permission and no audio is requested.</p>
     <div className="media-capture-actions">
@@ -159,6 +164,7 @@ function CaptureControls({ scopeId, disabled = false, onCapture }: MediaCaptureP
       }} />
       <div className="media-capture-actions"><Button onClick={addReview} disabled={disabled || !scopeId}>Add image to draft</Button>
         <Button variant="outline" onClick={cancel}>Discard image</Button></div>
+      {!disabled && scopeId && projectId && assetClient && reviewed && <SaveProjectImage key={reviewUrl} projectId={projectId} image={reviewed.blob} client={assetClient} />}
     </div>}
     {state === 'requesting' && <p role="status">Waiting for browser permission…</p>}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}

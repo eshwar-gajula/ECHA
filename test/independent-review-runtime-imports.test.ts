@@ -50,3 +50,32 @@ test('review checks static JavaScript imports and re-exports against captured mo
   ]);
   assert.doesNotMatch(JSON.stringify(findings), /missing\.js|absent\.mjs|hidden\.js/u);
 });
+
+test('review checks extensionless source imports, indexes and runtime loaders without reporting assets or private paths', () => {
+  const findings = reviewWorkspaceModuleLinks({
+    'src/entry.ts': [
+      'import "./missing";',
+      'export * from "./absent";',
+      'const lazy = import("./missing-lazy");',
+      'const common = require("./missing-common");',
+      'import "./present";',
+      'export * from "./directory";',
+      'import "./private/hidden";',
+      'import "../../outside";',
+      'import "./styles.css";',
+      'import "./file?raw";',
+      'import "package";',
+      'function f(require: (path: string) => unknown) { return require("./not-loader"); }',
+      'import type { Contract } from "./contract";',
+    ].join('\n'),
+    'src/present.mts': 'export const value = 1;',
+    'src/directory/index.cts': 'const value = 1; module.exports = value;',
+    'src/contract.d.ts': 'export interface Contract { value: number }',
+    'src/private/hidden.ts': 'export const value = 1;',
+    'src/plain.js': 'import "./missing-js"; export * from "./present";',
+  });
+  assert.deepEqual(findings.filter(f => f.rule === 'unresolved-relative-module').map(f => [f.path, f.line]), [
+    ['src/entry.ts', 1], ['src/entry.ts', 2], ['src/entry.ts', 3], ['src/entry.ts', 4], ['src/plain.js', 1],
+  ]);
+  assert.doesNotMatch(JSON.stringify(findings), /missing-lazy|missing-common|hidden|outside|not-loader/u);
+});

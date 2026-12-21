@@ -204,7 +204,9 @@ test('nested guidance changes invalidate proposal approval and an already approv
   try {
     process.env.ECHA_WORKSPACE_ROOT = root;
     const project = store.createProject('Guidance binding'), task = store.createTask(project.id, 'Update source');
-    store.transitionTask(project.id, task.id, 0, 'running');
+    // The API's periodic recovery correctly blocks running tasks without a lease.
+    const lease = store.claimTaskRunLease(project.id, task.id);
+    assert.ok(lease);
     const identity = (await captureWorkspaceDirectoryIdentity(root))!;
     store.setTaskWorkspaceIdentity(project.id, task.id, identity);
     const base = `/v1/projects/${project.id}`;

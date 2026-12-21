@@ -33,6 +33,39 @@ function parseWav(bytes: Uint8Array) {
   return { view, channels, rate, alignment, dataStart, frames: dataLength / alignment };
 }
 
+function selectFrames(range: LocalWavRange, rate: number, totalFrames: number) {
+  if (!range || !Number.isFinite(range.startSeconds) || !Number.isFinite(range.durationSeconds) ||
+      range.startSeconds < 0 || range.durationSeconds < MIN_LOCAL_SPEECH_SECONDS || range.durationSeconds > MAX_LOCAL_SPEECH_SECONDS)
+    throw new Error('AUDIO_RANGE_INVALID');
+  const firstFrame = Math.round(range.startSeconds * rate), frames = Math.round(range.durationSeconds * rate);
+  if (!Number.isSafeInteger(firstFrame) || !Number.isSafeInteger(frames) || firstFrame + frames > totalFrames)
+    throw new Error('AUDIO_RANGE_INVALID');
+  return { firstFrame, frames };
+}
+
+/** Produce a self-contained PCM WAV for precisely the interval sent to transcription. */
+export function selectLocalWavPreview(input: Uint8Array, range: LocalWavRange, signal: AbortSignal): Uint8Array {
+  signal.throwIfAborted();
+  if (!(input instanceof Uint8Array) || input.byteLength < 44 || input.byteLength > MAX_LOCAL_WAV_BYTES)
+    throw new Error('AUDIO_INPUT_INVALID');
+  // Snapshot before parsing, including when the caller supplies shared memory.
+  const bytes = Uint8Array.from(input);
+  try {
+    const { channels, rate, alignment, dataStart, frames: totalFrames } = parseWav(bytes);
+    const { firstFrame, frames } = selectFrames(range, rate, totalFrames);
+    const length = frames * alignment, output = new Uint8Array(44 + length), view = new DataView(output.buffer);
+    const writeId = (offset: number, value: string) => { for (let i = 0; i < value.length; i++) output[offset + i] = value.charCodeAt(i); };
+    writeId(0, 'RIFF'); view.setUint32(4, 36 + length, true); writeId(8, 'WAVE'); writeId(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, channels, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate * alignment, true); view.setUint16(32, alignment, true);
+    view.setUint16(34, 16, true); writeId(36, 'data'); view.setUint32(40, length, true);
+    const start = dataStart + firstFrame * alignment;
+    output.set(bytes.subarray(start, start + length), 44);
+    signal.throwIfAborted();
+    return output;
+  } finally { bytes.fill(0); }
+}
+
 /**
  * Decode little-endian, uncompressed PCM16 RIFF/WAVE into mono 16 kHz samples
  * for the local recognizer. Resampling uses a bounded windowed-sinc filter.
@@ -49,13 +82,7 @@ export async function normalizeLocalWav(input: Uint8Array, signal: AbortSignal, 
   const { view, channels, rate, alignment, dataStart, frames: totalFrames } = parseWav(bytes);
   let firstFrame = 0, frames = totalFrames;
   if (range !== undefined) {
-    if (!range || !Number.isFinite(range.startSeconds) || !Number.isFinite(range.durationSeconds) ||
-        range.startSeconds < 0 || range.durationSeconds < MIN_LOCAL_SPEECH_SECONDS || range.durationSeconds > MAX_LOCAL_SPEECH_SECONDS)
-      throw new Error('AUDIO_RANGE_INVALID');
-    firstFrame = Math.round(range.startSeconds * rate);
-    frames = Math.round(range.durationSeconds * rate);
-    if (!Number.isSafeInteger(firstFrame) || !Number.isSafeInteger(frames) || firstFrame + frames > totalFrames)
-      throw new Error('AUDIO_RANGE_INVALID');
+    ({ firstFrame, frames } = selectFrames(range, rate, totalFrames));
   }
   const duration = frames / rate;
   // The requested range is already duration-checked. At odd sample rates its

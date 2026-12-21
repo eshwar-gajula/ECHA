@@ -4538,7 +4538,41 @@ export class Store {
     });
   }
 
-  permanentlyDeleteConversation(projectId: string, id: string, confirmId: string): 'purged' | 'already-purged' | 'not-found' | 'not-in-trash' | 'linked-tasks' {
+  /** Review only the simplest linked task: cancelled before execution, with no dependent records. */
+  conversationPurgeReview(projectId: string, id: string): { conversationId: string; task: { id: string; objective: string; revision: number; state: TaskState } | null;
+    eligible: boolean; reason: 'multiple-tasks' | 'cancel-first' | 'dependent-records' | 'unexpected-history' | null } | undefined {
+    const conversation = this.getConversation(projectId, id);
+    if (!conversation || !conversation.deletedAt || conversation.isTemporary) return undefined;
+    const tasks = this.db.prepare(`SELECT t.id,t.objective,t.revision,t.state FROM conversation_tasks ct JOIN tasks t ON t.id=ct.task_id
+      WHERE ct.conversation_id=? AND t.project_id=? ORDER BY t.id LIMIT 2`).all(id, projectId) as Array<{ id: string; objective: string; revision: number; state: TaskState }>;
+    const task = tasks[0] ?? null;
+    const review = { conversationId: id, task, eligible: true, reason: null as 'multiple-tasks' | 'cancel-first' | 'dependent-records' | 'unexpected-history' | null };
+    if (tasks.length > 1) return { ...review, task: null, eligible: false, reason: 'multiple-tasks' };
+    if (!task) return review;
+    if (task.state !== 'cancelled' || task.revision !== 1) return { ...review, eligible: false, reason: 'cancel-first' };
+    // Check all task references, including non-FK provenance columns. Unknown future tables
+    // with a task reference must also block deletion rather than silently cascade.
+    const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>;
+    const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+    for (const { name } of tables) {
+      if (name === 'conversation_tasks' || name === 'tasks') continue;
+      const columns = this.db.prepare(`PRAGMA table_info(${quote(name)})`).all() as Array<{ name: string }>;
+      const references = columns.filter(column => column.name === 'task_id' || column.name.endsWith('_task_id'));
+      if (references.length && this.db.prepare(`SELECT 1 FROM ${quote(name)} WHERE ${references.map(column => `${quote(column.name)}=?`).join(' OR ')} LIMIT 1`)
+        .get(...references.map(() => task.id))) return { ...review, eligible: false, reason: 'dependent-records' };
+    }
+    const unexpected = this.db.prepare(`SELECT 1 FROM events e WHERE e.scope_id=? AND EXISTS(
+      SELECT 1 FROM json_tree(e.payload) j WHERE j.type='text' AND j.atom=?) AND COALESCE((
+        (e.type='task.created' AND json_extract(e.payload,'$.id')=?) OR
+        (e.type='task.transitioned' AND json_extract(e.payload,'$.id')=? AND json_extract(e.payload,'$.from')='queued'
+          AND json_extract(e.payload,'$.to')='cancelled') OR
+        (e.type='conversation.task-linked' AND json_extract(e.payload,'$.taskId')=? AND json_extract(e.payload,'$.conversationId')=?)),0)=0 LIMIT 1`)
+      .get(projectId, task.id, task.id, task.id, task.id, id);
+    return unexpected ? { ...review, eligible: false, reason: 'unexpected-history' } : review;
+  }
+
+  permanentlyDeleteConversation(projectId: string, id: string, confirmId: string,
+    linkedTask?: { id: string; revision: number }): 'purged' | 'already-purged' | 'not-found' | 'not-in-trash' | 'linked-tasks' | 'review-conflict' {
     if (confirmId !== id) throw new Error('INVALID_PURGE_CONFIRMATION');
     const result = this.transaction(() => {
       const conversation = this.getConversation(projectId, id);
@@ -4548,7 +4582,15 @@ export class Store {
         return prior ? 'already-purged' as const : 'not-found' as const;
       }
       if (conversation.isTemporary || conversation.deletedAt === null) return 'not-in-trash' as const;
-      if (this.hasConversationTasks(projectId, id)) return 'linked-tasks' as const;
+      if (this.hasConversationTasks(projectId, id)) {
+        if (!linkedTask) return 'linked-tasks' as const;
+        const review = this.conversationPurgeReview(projectId, id);
+        if (!review?.eligible || !review.task || review.task.id !== linkedTask.id || review.task.revision !== linkedTask.revision) return 'review-conflict' as const;
+        this.db.prepare(`DELETE FROM events WHERE scope_id=? AND type IN ('task.created','task.transitioned')
+          AND json_extract(payload,'$.id')=?`).run(projectId, linkedTask.id);
+        this.db.prepare('DELETE FROM tasks WHERE project_id=? AND id=? AND revision=? AND state=\'cancelled\'')
+          .run(projectId, linkedTask.id, linkedTask.revision);
+      } else if (linkedTask) return 'review-conflict' as const;
       this.purgeConversationData(projectId, id);
       return 'purged' as const;
     });

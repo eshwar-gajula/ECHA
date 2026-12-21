@@ -830,6 +830,8 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   const citationReceipts = new Map<string, CitationReceiptRecord>();
   const chatJournal = new ChatStreamJournal(store.db);
   const modelCapabilityDiagnostics = new ModelCapabilityDiagnostics(store.db);
+  registry?.setCapabilityHistory((providerId, modelId, privacy, binding) =>
+    modelCapabilityDiagnostics.routingEvidence(providerId, modelId, privacy, binding));
   const cloudChatRequests = new Map<string, Set<AbortController>>();
   const cloudChatLease = (projectId: string | undefined, parent: AbortSignal) => {
     if (!projectId) return { signal: parent, release: () => {} };
@@ -2540,7 +2542,8 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       return c.json({ error: 'INVALID_CAPABILITY_CHECK' }, 400);
     }
     c.header('cache-control', 'private, no-store');
-    return c.json({ report: modelCapabilityDiagnostics.get(providerId!, modelId!, privacy) });
+    const binding = registry?.capabilityBinding(providerId!);
+    return c.json({ report: binding ? modelCapabilityDiagnostics.get(providerId!, modelId!, privacy, binding) : null });
   });
   app.post('/v1/models/capability-check', async c => {
     if (!registry) return c.json({ error: 'MODELS_NOT_CONFIGURED' }, 503);
@@ -3239,14 +3242,21 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       throw error;
     }
   });
+  app.get('/v1/projects/:projectId/conversations/:conversationId/purge-review', c => {
+    const { projectId, conversationId } = c.req.param();
+    const review = store.conversationPurgeReview(projectId, conversationId);
+    c.header('Cache-Control', 'private, no-store');
+    return review ? c.json(review) : c.json({ error: 'CONVERSATION_NOT_FOUND_IN_TRASH' }, 404);
+  });
   app.delete('/v1/projects/:projectId/conversations/:conversationId/permanent', async c => {
     const { projectId, conversationId } = c.req.param();
     const body: unknown = await c.req.json().catch(() => null);
     if (!Value.Check(permanentConversationPurgeSchema, body)) return c.json({ error: 'INVALID_PURGE_CONFIRMATION' }, 400);
     try {
-      const result = store.permanentlyDeleteConversation(projectId, conversationId, body.confirmId);
+      const result = store.permanentlyDeleteConversation(projectId, conversationId, body.confirmId, body.linkedTask);
       if (result === 'purged' || result === 'already-purged') return c.body(null, 204);
       if (result === 'linked-tasks') return c.json({ error: 'CONVERSATION_HAS_LINKED_TASKS' }, 409);
+      if (result === 'review-conflict') return c.json({ error: 'CONVERSATION_PURGE_REVIEW_CONFLICT' }, 409);
       return result === 'not-found'
         ? c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404)
         : c.json({ error: 'CONVERSATION_NOT_IN_TRASH' }, 409);

@@ -123,6 +123,8 @@ export const MAX_VISION_IMAGES = 4;
 export const MAX_VISION_TOTAL_BYTES = 8_000_000;
 export const MAX_ENGINEERING_TASK_CHARACTERS = 10_000;
 export type ConversationView = 'active' | 'archived' | 'trash' | 'temporary';
+export type ConversationPurgeReview = { conversationId: string; task: { id: string; objective: string; revision: number; state: string } | null;
+  eligible: boolean; reason: 'multiple-tasks' | 'cancel-first' | 'dependent-records' | 'unexpected-history' | null };
 export type ConversationMode = 'chat' | 'engineering' | 'research' | 'computer' | 'personal-agent';
 export type Conversation = { id: string; projectId: string; title: string; parentId: string | null; createdAt: string;
   archivedAt: string | null; deletedAt: string | null; isTemporary: boolean; expiresAt: string | null; mode: ConversationMode };
@@ -1522,9 +1524,11 @@ export function createApi(token: string) {
       request<Conversation | null>(`/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}`, { method: 'DELETE' }),
     undeleteConversation: (projectId: string, conversationId: string) =>
       request<Conversation>(`/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}/undelete`, { method: 'POST' }),
-    permanentlyDeleteConversation: (projectId: string, conversationId: string) =>
+    conversationPurgeReview: (projectId: string, conversationId: string, signal?: AbortSignal) =>
+      request<ConversationPurgeReview>(`/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}/purge-review`, { signal }),
+    permanentlyDeleteConversation: (projectId: string, conversationId: string, linkedTask?: { id: string; revision: number }) =>
       request<null>(`/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}/permanent`, {
-        method: 'DELETE', body: JSON.stringify({ confirmId: conversationId })
+        method: 'DELETE', body: JSON.stringify({ confirmId: conversationId, ...(linkedTask ? { linkedTask } : {}) })
       }),
     searchConversationMessages: (projectId: string, query: string, view: ConversationView = 'active', signal?: AbortSignal) =>
       request<{ matches: Array<{ messageId: string; conversationId: string; title: string; createdAt: string; excerpt: string }>; truncated: boolean }>(

@@ -180,7 +180,14 @@ export const updateConversationModeSchema = Type.Object({ mode: conversationMode
 export const renameConversationSchema = Type.Object({
   title: Type.String({ minLength: 1, maxLength: 200, pattern: '^\\S(?:[\\s\\S]{0,198}\\S)?$' })
 }, { additionalProperties: false });
-export const permanentConversationPurgeSchema = Type.Object({ confirmId: nonblank(128) }, { additionalProperties: false });
+export const permanentConversationPurgeSchema = Type.Object({ confirmId: nonblank(128),
+  linkedTask: Type.Optional(Type.Object({ id: nonblank(128), revision: Type.Integer({ minimum: 0, maximum: 2147483647 }) }, { additionalProperties: false }))
+}, { additionalProperties: false });
+export const conversationPurgeReviewSchema = Type.Object({ conversationId: nonblank(128),
+  task: Type.Union([Type.Null(), Type.Object({ id: nonblank(128), objective: Type.String({ maxLength: MAX_TASK_OBJECTIVE_LENGTH }),
+    revision: Type.Integer({ minimum: 0 }), state: Type.String() }, { additionalProperties: false })]),
+  eligible: Type.Boolean(), reason: Type.Union([Type.Null(), ...['multiple-tasks', 'cancel-first', 'dependent-records', 'unexpected-history'].map(reason => Type.Literal(reason))])
+}, { additionalProperties: false });
 const messageRole = Type.Union([Type.Literal('user'), Type.Literal('assistant'), Type.Literal('system')]);
 const messageCitationSchema = Type.Object({
   sourceId: Type.String({ pattern: '^[1-9][0-9]{0,15}$', maxLength: 16 }),
@@ -1045,8 +1052,13 @@ export function generateGatewayOpenApi() {
       [`${root}/conversations/{conversationId}/permanent`]: {
         parameters: [...projectParams, pathParameter('conversationId')],
         delete: { operationId: 'permanentlyDeleteConversation', requestBody: jsonBody(permanentConversationPurgeSchema),
-          description: 'Requires confirmId to equal the path conversation ID. Conversations linked to engineering tasks cannot currently be purged and return 409. Only this chat is purged; independent branch and edit copies remain and must be purged separately. Physical deletion from SQLite backups, snapshots, or retained WAL pages is not guaranteed.',
+          description: 'Requires confirmId to equal the path conversation ID. A linked task requires its exact ID and revision from purge review. Only tasks cancelled before execution with no dependent records are eligible. Other tasks return 409. Independent branch and edit copies remain and must be purged separately. Physical deletion from SQLite backups, snapshots, or retained WAL pages is not guaranteed.',
           responses: { 204: { description: 'Conversation purged from the live database; repeated purge is idempotent' }, ...errors(400, 404, 409, 413) } }
+      },
+      [`${root}/conversations/{conversationId}/purge-review`]: {
+        parameters: [...projectParams, pathParameter('conversationId')],
+        get: { operationId: 'reviewConversationPurge', description: 'Reviews a trashed conversation and its linked task before permanent deletion.',
+          responses: { 200: response('Scoped purge eligibility and linked task', conversationPurgeReviewSchema), ...errors(404) } }
       },
       [`${root}/conversations/{conversationId}/archive`]: {
         parameters: [...projectParams, pathParameter('conversationId')],

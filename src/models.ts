@@ -13,7 +13,8 @@ import { LocalInferenceCoordinator } from './local-inference-coordinator.js';
 import { ObservedModelRouting } from './observed-model-routing.js';
 import { isAbsolute } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { inspectModelCapabilities, type ModelCapabilityReport } from './model-capability-probe.js';
+import { createHash } from 'node:crypto';
+import { inspectModelCapabilities, recentCapabilityReport, type ModelCapabilityReport } from './model-capability-probe.js';
 import { modelProvenance, type ModelProvenance } from './model-provenance.js';
 import { canRetryOllamaOnCpu, nativeOllamaPayload, normalizeOllamaCompletion, ollamaGenerationEndpoint, ollamaInstalledModelBytes,
   ollamaNdjsonToSse, ollamaOptionsFromEnvironment, validateOllamaOptions, type OllamaGenerationOptions } from './ollama-generation.js';
@@ -494,13 +495,30 @@ export class ModelRegistry {
   private readonly observedRouting = new ObservedModelRouting();
   private readonly capabilityProbeScope = new AsyncLocalStorage<{ providerId: string; modelId: string }>();
   private readonly capabilityEvidence = new Map<string, { checkedAt: number; report: ModelCapabilityReport }>();
+  private capabilityHistory?: (providerId: string, modelId: string, privacy: Privacy, binding: string) => unknown;
 
-  /** Apply recent explicit native protocol checks to automatic routing only. Catalog objects
-   * remain unchanged and evidence never crosses privacy scopes or survives a restart. */
+  /** Bind reusable probe evidence to the configured endpoint and credentials. */
+  capabilityBinding(providerId: string): string | undefined {
+    const config = this.configs.find(item => item.id === providerId);
+    if (!config) return undefined;
+    return createHash('sha256').update(JSON.stringify([config.kind, config.baseUrl, config.protocol ?? null,
+      config.apiKey ?? null, config.ollamaOptions ?? null, config.modelCapabilities ?? null])).digest('hex');
+  }
+
+  setCapabilityHistory(lookup: (providerId: string, modelId: string, privacy: Privacy, binding: string) => unknown): void {
+    this.capabilityHistory = lookup;
+  }
+
+  /** Apply recent explicit native protocol checks to automatic routing only. */
   private withCapabilityEvidence(model: Model, privacy: Privacy, operation = 'chat'): Model {
     const key = JSON.stringify([privacy, model.providerId, model.id]);
-    const evidence = this.capabilityEvidence.get(key);
-    if (!evidence) return model;
+    let evidence = this.capabilityEvidence.get(key);
+    if (!evidence) {
+      const binding = this.capabilityBinding(model.providerId);
+      const report = binding && this.capabilityHistory ? recentCapabilityReport(this.capabilityHistory(model.providerId, model.id, privacy, binding)) : null;
+      if (!report) return model;
+      evidence = { checkedAt: Date.parse(report.checkedAt), report };
+    }
     if (Date.now() - evidence.checkedAt > 15 * 60_000) { this.capabilityEvidence.delete(key); return model; }
     const capabilities = new Set<ModelCapability>(model.capabilities ?? ['chat']);
     for (const capability of ['chat', 'structured-output', 'tools'] as const) {

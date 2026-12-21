@@ -16,6 +16,7 @@ import type { LocalDiagnostics } from './local-diagnostics.js';
 import { isSecurityReviewPath, reviewSource } from './secure-code-review.js';
 import { assertProjectCapability } from './project-permissions.js';
 import { captureWorkspaceInstructions, discoverWorkspaceInstructions, workspaceInstructionFingerprint } from './workspace-instructions.js';
+import { searchWorkspaceSymbols, validWorkspaceSymbolSearch } from './workspace-symbol-index.js';
 
 export type Grant = { projectId: string; scopes: string[]; expiresAt: string };
 export type ToolDefinition<Input, Output> = {
@@ -162,6 +163,16 @@ export class ToolRegistry {
       throw error;
     }
   }
+}
+
+/** Search declaration metadata from a fresh, native-captured local workspace. */
+export function registerWorkspaceSymbolTool(registry: ToolRegistry, identity: WorkspaceDirectoryIdentity,
+  nativeWorkspace: { capability: NativeWorkspaceRoot; addon: NativeWorkspaceAddon }): void {
+  registry.register({
+    id: 'workspace.searchSymbols', scope: 'workspace.read', sideEffect: false, persistResult: false,
+    validate: validWorkspaceSymbolSearch,
+    run: (input, signal) => searchWorkspaceSymbols(identity, nativeWorkspace.capability, nativeWorkspace.addon, input, signal)
+  });
 }
 
 /** Discover scoped AGENTS.md files through the task's retained native filesystem capability. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_LOCAL_WAV_BYTES, normalizeLocalWav } from '../src/voice/local-wav.js';
+import { MAX_LOCAL_WAV_BYTES, normalizeLocalWav, selectLocalWavPreview } from '../src/voice/local-wav.js';
 
 function wav(rate: number, channels: number, frames: number, value: (frame: number, channel: number) => number) {
   const bytes = new Uint8Array(44 + frames * channels * 2), view = new DataView(bytes.buffer);
@@ -95,4 +95,29 @@ test('accepts a minimum interval at sample rates without an exact quarter-second
   assert.equal(samples.length, 4000);
   assert.ok(samples.every(sample => Math.abs(sample - .25) < .0001));
   samples.fill(0);
+});
+
+test('interval preview is a valid stereo PCM WAV with exactly the frames used for transcription', async () => {
+  const rate = 11_025;
+  const input = wav(rate, 2, rate * 2, (frame, channel) => ((frame % 1000) - 500) * (channel ? -2 : 1));
+  const original = input.slice(), range = { startSeconds: .25, durationSeconds: .5 };
+  const preview = selectLocalWavPreview(input, range, signal());
+  const frames = Math.round(range.durationSeconds * rate), start = Math.round(range.startSeconds * rate);
+  assert.equal(preview.length, 44 + frames * 4);
+  assert.deepEqual(preview.subarray(44), input.subarray(44 + start * 4, 44 + (start + frames) * 4));
+  assert.deepEqual(input, original, 'preview does not alter the original');
+  const direct = await normalizeLocalWav(input, signal(), range), decoded = await normalizeLocalWav(preview, signal());
+  assert.deepEqual(decoded, direct);
+  direct.fill(0); decoded.fill(0); preview.fill(0);
+});
+
+test('interval preview rejects invalid ranges, malformed input and cancellation', () => {
+  const input = wav(16_000, 1, 16_000, () => 1234);
+  for (const range of [{ startSeconds: -.1, durationSeconds: 1 }, { startSeconds: 0, durationSeconds: .1 },
+    { startSeconds: .8, durationSeconds: .5 }, { startSeconds: NaN, durationSeconds: 1 }])
+    assert.throws(() => selectLocalWavPreview(input, range, signal()), /AUDIO_RANGE_INVALID/u);
+  assert.throws(() => selectLocalWavPreview(input.subarray(0, 40), { startSeconds: 0, durationSeconds: .5 }, signal()), /AUDIO_INPUT_INVALID/u);
+  const controller = new AbortController(); controller.abort();
+  assert.throws(() => selectLocalWavPreview(input, { startSeconds: 0, durationSeconds: .5 }, controller.signal),
+    error => error instanceof Error && error.name === 'AbortError');
 });

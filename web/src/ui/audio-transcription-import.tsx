@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { LOCAL_SPEECH_SAMPLE_RATE } from '../voice/audio';
 import { createLocalSpeechRecognizer } from '../voice/local-speech';
-import { normalizeLocalWav } from '../voice/local-wav';
+import { normalizeLocalWav, selectLocalWavPreview } from '../voice/local-wav';
 import { Button } from './button';
 import { audioImportRange, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from './audio-transcription-validation';
 import { createLocalAudioPreview } from './local-audio-preview';
@@ -24,7 +24,12 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
+  const intervalAudio = useRef<HTMLAudioElement>(null);
   const [previewOwner] = useState(() => createLocalAudioPreview());
+  const [intervalOwner] = useState(() => createLocalAudioPreview());
+  const intervalOperation = useRef<AbortController | null>(null);
+  const [intervalPreview, setIntervalPreview] = useState<string | null>(null);
+  const [intervalBusy, setIntervalBusy] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const session = useRef<{ controller: AbortController; recognizer: ReturnType<typeof createLocalSpeechRecognizer> } | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -42,18 +47,48 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   useEffect(() => {
     function release() {
       if (audio.current) { localSpeechPlayback.stopped(audio.current); audio.current.pause(); audio.current.removeAttribute('src'); audio.current.load(); }
+      if (intervalAudio.current) { localSpeechPlayback.stopped(intervalAudio.current); intervalAudio.current.pause(); intervalAudio.current.removeAttribute('src'); intervalAudio.current.load(); }
+      intervalOperation.current?.abort(); intervalOperation.current = null; intervalOwner.clear();
       previewOwner.clear();
       session.current?.controller.abort(); session.current?.recognizer.dispose(); session.current = null;
     }
     const unwatch = watchCapturePageVisibility(document, window, () => {
-      if (!previewOwner.current() && !session.current) return;
+      if (!previewOwner.current() && !session.current && !intervalOperation.current && !intervalOwner.current()) return;
       release(); setPreview(null); setFile(null); setConsent(false); setTranscript(''); setBusy(false); setError('');
+      setIntervalPreview(null); setIntervalBusy(false);
       setUseRange(false); setStart('0'); setDuration('60');
       if (input.current) input.current.value = '';
       setStatus('Audio and transcript cleared when the page was hidden.');
     });
     return () => { unwatch(); release(); };
-  }, [previewOwner]);
+  }, [previewOwner, intervalOwner]);
+
+  function clearIntervalPreview() {
+    intervalOperation.current?.abort(); intervalOperation.current = null;
+    if (intervalAudio.current) { localSpeechPlayback.stopped(intervalAudio.current); intervalAudio.current.pause(); intervalAudio.current.removeAttribute('src'); intervalAudio.current.load(); }
+    intervalOwner.clear(); setIntervalPreview(null); setIntervalBusy(false);
+  }
+  async function previewInterval() {
+    if (!available || !file || !range || intervalOperation.current) return;
+    clearIntervalPreview();
+    const controller = new AbortController(); intervalOperation.current = controller; setIntervalBusy(true); setError('');
+    let input: Uint8Array | undefined, output: Uint8Array | undefined;
+    try {
+      input = new Uint8Array(await file.arrayBuffer());
+      controller.signal.throwIfAborted();
+      output = selectLocalWavPreview(input, range, controller.signal);
+      controller.signal.throwIfAborted();
+      setIntervalPreview(intervalOwner.replace(new Blob([output.buffer as ArrayBuffer], { type: 'audio/wav' })));
+    } catch (problem) {
+      if (!controller.signal.aborted && intervalOperation.current === controller)
+        setError(problem instanceof Error && problem.message === 'AUDIO_RANGE_INVALID'
+          ? 'The selected interval must fit within the WAV file. Check the start and duration.'
+          : 'This WAV interval could not be previewed locally.');
+    } finally {
+      input?.fill(0); output?.fill(0);
+      if (intervalOperation.current === controller) { intervalOperation.current = null; setIntervalBusy(false); }
+    }
+  }
 
   function clearPreview() {
     if (audio.current) { localSpeechPlayback.stopped(audio.current); audio.current.pause(); audio.current.removeAttribute('src'); audio.current.load(); }
@@ -67,12 +102,12 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     setBusy(false);
   }
   function clear() {
-    stop(); clearPreview(); setFile(null); setConsent(false); setTranscript(''); setError(''); setStatus('Audio and transcript cleared.');
+    stop(); clearPreview(); clearIntervalPreview(); setFile(null); setConsent(false); setTranscript(''); setError(''); setStatus('Audio and transcript cleared.');
     setUseRange(false); setStart('0'); setDuration('60');
     if (input.current) input.current.value = '';
   }
   function select(next: File | undefined) {
-    stop(); clearPreview(); setFile(null); setConsent(false); setTranscript(''); setStatus(''); setError('');
+    stop(); clearPreview(); clearIntervalPreview(); setFile(null); setConsent(false); setTranscript(''); setStatus(''); setError('');
     setUseRange(false); setStart('0'); setDuration('60');
     if (next && !isLocalWavFile(next)) {
       setError('Choose a WAV file up to 24 MiB.');
@@ -85,7 +120,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   }
   async function transcribe() {
     if (!available || !file || !consent || (useRange && !range) || session.current) return;
-    audio.current?.pause();
+    audio.current?.pause(); clearIntervalPreview();
     const controller = new AbortController();
     const recognizer = createLocalSpeechRecognizer({ apiToken, onProgress: progress => {
       if (session.current?.controller === controller && !controller.signal.aborted)
@@ -140,13 +175,20 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
         setError('This audio could not be previewed. Choose another WAV file.');
       }} />}
       <label className="audio-import-consent"><input type="checkbox" data-audio-range checked={useRange} disabled={!file}
-        onChange={event => { setUseRange(event.target.checked); setConsent(false); setTranscript(''); }} /> Select an interval from this WAV</label>
+        onChange={event => { clearIntervalPreview(); setUseRange(event.target.checked); setConsent(false); setTranscript(''); }} /> Select an interval from this WAV</label>
       {useRange && <div className="audio-import-range">
         <label>Start in seconds <input type="number" min="0" max="86400" step="0.001" value={start}
-          onChange={event => { setStart(event.target.value); setConsent(false); setTranscript(''); }} /></label>
+          onChange={event => { clearIntervalPreview(); setStart(event.target.value); setConsent(false); setTranscript(''); }} /></label>
         <label>Duration in seconds <input type="number" min="0.25" max="60" step="0.001" value={duration}
-          onChange={event => { setDuration(event.target.value); setConsent(false); setTranscript(''); }} /></label>
+          onChange={event => { clearIntervalPreview(); setDuration(event.target.value); setConsent(false); setTranscript(''); }} /></label>
         {!range && <p role="alert">Enter a valid start and a duration from 0.25 to 60 seconds.</p>}
+        <Button variant="outline" disabled={!file || !range || intervalBusy} onClick={() => void previewInterval()}>Preview selected interval</Button>
+        {intervalPreview && <audio ref={intervalAudio} src={intervalPreview} controls preload="metadata" aria-label="Selected WAV interval preview"
+          onPlay={event => localSpeechPlayback.start(event.currentTarget)} onPause={event => localSpeechPlayback.stopped(event.currentTarget)}
+          onEnded={event => localSpeechPlayback.stopped(event.currentTarget)} onError={() => {
+            if (intervalOwner.current() !== intervalPreview) return;
+            clearIntervalPreview(); setError('This audio interval could not be played.');
+          }} />}
       </div>}
       <label className="audio-import-consent"><input type="checkbox" data-audio-consent checked={consent}
         disabled={!file || (useRange && !range)}

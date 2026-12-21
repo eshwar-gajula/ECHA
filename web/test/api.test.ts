@@ -773,6 +773,22 @@ test('conversation lifecycle requests use view filters and scoped archive, trash
   assert.ok(requests.every(request => request.authorization === ("Bearer " + "conversation-client-token")));
 });
 
+test('reviewed conversation purge sends the exact task revision and scoped review route', async () => {
+  const calls: Array<{ path: string; method: string; body: unknown }> = [];
+  const review = { conversationId: 'chat', task: { id: 'task', objective: 'Review', revision: 1, state: 'cancelled' }, eligible: true, reason: null };
+  globalThis.fetch = (async (input, init) => {
+    calls.push({ path: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
+    return init?.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json(review);
+  }) as typeof fetch;
+  const client = createApi('review-client-token');
+  assert.deepEqual(await client.conversationPurgeReview('project', 'chat'), review);
+  assert.equal(await client.permanentlyDeleteConversation('project', 'chat', { id: 'task', revision: 1 }), null);
+  assert.deepEqual(calls, [
+    { path: '/v1/projects/project/conversations/chat/purge-review', method: 'GET', body: null },
+    { path: '/v1/projects/project/conversations/chat/permanent', method: 'DELETE', body: { confirmId: 'chat', linkedTask: { id: 'task', revision: 1 } } }
+  ]);
+});
+
 test('API errors retain response status without leaking token', async () => {
   globalThis.fetch = (async () => Response.json({ error: 'UNAUTHORIZED' }, { status: 401 })) as typeof fetch;
   await assert.rejects(createApi(fixtureCredential).projects(), error => {

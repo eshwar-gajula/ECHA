@@ -61,6 +61,7 @@ try {
     assert.equal(await read<boolean>('(() => {const e=document.querySelector(' + JSON.stringify(selector) + ');if(!e || e.disabled)return false;e.click();return true;})()'), true);
   }
   async function button(label: string) {
+    await until('[...document.querySelectorAll(".audio-transcription-import button")].some(b=>b.textContent===' + JSON.stringify(label) + ' && !b.disabled)', 'enabled ' + label);
     assert.equal(await read<boolean>('(() => {const e=[...document.querySelectorAll(".audio-transcription-import button")].find(b=>b.textContent=== ' + JSON.stringify(label) + ');if(!e || e.disabled)return false;e.click();return true;})()'), true);
   }
   async function selectProject(id: string) {
@@ -83,9 +84,11 @@ try {
   await read('(() => { const f=window.__audioFixture={calls:0,workers:[],hold:false};const Original=window.Worker;window.Worker=class extends EventTarget {constructor(url,options){super();if(options?.name!=="echa-local-whisper")return new Original(url,options);this.closed=false;f.workers.push(this);}postMessage(m){if(m.type!=="transcribe")return;f.calls++;f.sampleRate=m.sampleRate;f.sampleCount=m.samples.byteLength/4;if(!f.hold)queueMicrotask(()=>{if(!this.closed)this.onmessage?.({data:{type:"result",requestId:m.requestId,text:"Review the audio"}})});}terminate(){this.closed=true;}};})()');
   await setFile(invalid);
   await until('document.querySelector(".audio-transcription-import [role=alert]") || document.querySelector(".audio-transcription-import")?.textContent.includes("invalid.wav")', 'invalid file selected or rejected');
-  if (!await read('Boolean(document.querySelector(".audio-transcription-import [role=alert]"))')) {
-    await click('[data-audio-consent]');
-    if (await read('!document.querySelector(".audio-import-actions button")?.disabled')) await button('Transcribe locally');
+  // The browser can reject the invalid preview asynchronously while this test runs.
+  await read(`(() => {const consent=document.querySelector('[data-audio-consent]');
+    if (consent && !consent.disabled) consent.click();})()`);
+  if (await read('!document.querySelector(".audio-import-actions button")?.disabled')) {
+    await read(`(() => {const b=document.querySelector('.audio-import-actions button'); if (b && !b.disabled) b.click();})()`);
   }
   await until('document.querySelector(".audio-transcription-import [role=alert]")', 'invalid WAV');
   assert.equal(await read('window.__audioFixture.calls'), 0);
@@ -101,6 +104,18 @@ try {
   await read(`(() => {const set=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};
     const fields=document.querySelectorAll('.audio-import-range input');set(fields[0],'0.25');set(fields[1],'0.5');})()`);
+  await button('Preview selected interval');
+  await until('document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]")?.readyState >= 1', 'interval preview metadata');
+  assert.equal(await read('document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]").duration'), .5);
+  assert.equal(await read('window.__audioFixture.calls'), 0, 'Preview does not start transcription');
+  assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
+  await read(`(() => {const e=document.querySelector('.audio-import-range input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.2');
+    e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await until('!document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]")', 'stale interval removed');
+  await read(`(() => {const e=document.querySelector('.audio-import-range input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.25');
+    e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await click('[data-audio-consent]'); await button('Transcribe locally');
   await until('document.querySelector(".audio-import-review textarea")', 'review');
   assert.equal(await read('window.__audioFixture.sampleRate'), 16_000);
@@ -125,7 +140,7 @@ try {
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.deepEqual(mutations, []);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
-    deterministicTranscription: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
+    deterministicTranscription: true, intervalPreview: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
     scopeCleanup: true, audioUploads: 0, limitation: 'Real speech recognition and physical microphones were not tested.' }));
 } catch (error) { failure = error; }
 finally {

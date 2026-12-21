@@ -18,6 +18,29 @@ const cloud: ProviderConfig = { id: 'cloud', kind: 'cloud-gateway', baseUrl: 'ht
 const frame = (content: string) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
 const wire = frame('ST') + frame('REAM') + 'data: [DONE]\n\n';
 const responseStream = (body = wire) => new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+
+test('recent native probe evidence survives restart only for the same provider configuration and privacy', async () => {
+  const store = new Store(':memory:');
+  const calls: Array<{ url: string; body?: any }> = [];
+  const config: ProviderConfig = { id: 'local', kind: 'local', baseUrl: 'http://127.0.0.1:9999/v1' };
+  const first = new ModelRegistry([config], fixture(calls));
+  const api = createApi(store, token, first);
+  let second: ModelRegistry | undefined, secondApi: ReturnType<typeof createApi> | undefined;
+  let changed: ModelRegistry | undefined, changedApi: ReturnType<typeof createApi> | undefined;
+  try {
+    const response = await api.request('/v1/models/capability-check', { method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ privacy: 'local-only', providerId: 'local', modelId: 'selected', consent: true }) });
+    assert.equal(response.status, 200);
+    second = new ModelRegistry([config], fixture(calls)); secondApi = createApi(store, token, second);
+    assert.equal((await second.select('local-only', undefined, undefined, 'tools')).model.id, 'selected');
+    assert.equal((await second.select('local-only', undefined, undefined, 'tools')).model.routingCapabilityEvidence?.source, 'explicit-native-probe');
+    await assert.rejects(second.select('cloud-assisted', undefined, undefined, 'tools'), /NO_AVAILABLE_MODEL/u);
+    changed = new ModelRegistry([{ ...config, baseUrl: 'http://127.0.0.1:9998/v1' }], fixture(calls));
+    changedApi = createApi(store, token, changed);
+    await assert.rejects(changed.select('local-only', undefined, undefined, 'tools'), /NO_AVAILABLE_MODEL/u);
+  } finally { await changedApi?.dispose(); changed?.dispose(); await secondApi?.dispose(); second?.dispose(); await api.dispose(); first.dispose(); store.close(); }
+});
 function fixture(calls: Array<{ url: string; body?: any }>): typeof fetch {
   return (async (url: string | URL | Request, init?: RequestInit) => {
     const path = String(url), body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
@@ -64,6 +87,8 @@ test('explicit authenticated capability check exercises exact native route and p
 test('stream evidence rejects buffered, invalid, oversized and incomplete streams', async () => {
   const signal = new AbortController().signal;
   assert.equal(await inspectProbeStream(responseStream(), signal), true);
+  assert.equal(await inspectProbeStream(responseStream(frame('one two ') + frame('three four five') + 'data: [DONE]\n\n'), signal), true);
+  assert.equal(await inspectProbeStream(responseStream(frame('one two ') + frame('unrelated text') + 'data: [DONE]\n\n'), signal), false);
   for (const body of [frame('STREAM') + 'data: [DONE]\n\n', frame('ST') + frame('REAM'),
     'data: invalid\n\n', ':' + 'x'.repeat(65537)]) {
     const result = await inspectProbeStream(responseStream(body), signal).catch(() => false);

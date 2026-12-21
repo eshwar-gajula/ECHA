@@ -22,19 +22,19 @@ test('review detects missing local exports and type/value contract errors with s
   assert.doesNotMatch(JSON.stringify(findings), /Shape|absent|model\.js/u);
 });
 
-test('review ignores external and missing modules, valid type imports and private paths', () => {
+test('review ignores external modules and private paths while reporting missing local sources', () => {
   const findings = reviewWorkspaceModuleLinks({
     'model.ts': 'export interface Shape { size: number }',
     'use.ts': [
       "import type { Shape } from './model.js';",
       "export type { Shape } from './model.js';",
       "import { unknown } from 'external-package';",
-    "import { unknown as missing } from './not-captured';",
+      "import { unknown as missing } from './not-captured';",
       'const value: Shape = { size: 1 };',
     ].join('\n'),
     'private/hidden.ts': 'export const hidden = 1;',
   });
-  assert.deepEqual(findings, []);
+  assert.deepEqual(findings.map(f => [f.path, f.line, f.rule]), [['use.ts', 4, 'unresolved-relative-module']]);
 });
 
 test('review reports unresolved explicit relative source imports and exports for human review', () => {

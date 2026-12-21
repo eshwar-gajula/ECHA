@@ -177,6 +177,63 @@ test('linked engineering conversations remain in trash without orphaning task da
   } finally { close(); }
 });
 
+test('reviewed purge deletes only a never-run cancelled task and its source, with scoped revision checks', async () => {
+  const { store, app, close } = setup();
+  try {
+    const project = store.createProject('Reviewed purge'), other = store.createProject('Other');
+    const conversation = store.createConversation(project.id, 'Engineering', null, false, 'engineering');
+    const message = store.addMessage(project.id, conversation.id, 'user', 'Private task objective');
+    const task = store.createConversationTask(project.id, conversation.id, message.id, 'reviewed');
+    const independent = store.createTask(project.id, 'Independent user task');
+    store.deleteConversation(project.id, conversation.id);
+    const route = `/v1/projects/${project.id}/conversations/${conversation.id}`;
+    const review = () => app.request(`${route}/purge-review`, { headers });
+    assert.equal((await app.request(`${route.replace(project.id, other.id)}/purge-review`, { headers })).status, 404);
+    assert.equal((await app.request(`${route}/purge-review`)).status, 401);
+    assert.equal((await (await review()).json() as { reason: string }).reason, 'cancel-first');
+    const cancelled = store.transitionTask(project.id, task.id, task.revision, 'cancelled');
+    const eligible = await (await review()).json() as { eligible: boolean; task: { id: string; revision: number } };
+    assert.equal(eligible.eligible, true);
+    assert.equal(eligible.task.id, task.id);
+    const purge = (revision: number) => app.request(`${route}/permanent`, { method: 'DELETE', headers,
+      body: JSON.stringify({ confirmId: conversation.id, linkedTask: { id: task.id, revision } }) });
+    assert.equal((await purge(cancelled.revision + 1)).status, 409);
+    assert.ok(store.getTask(project.id, task.id));
+    assert.equal((await purge(cancelled.revision)).status, 204);
+    assert.equal(store.getTask(project.id, task.id), undefined);
+    assert.equal(store.getConversation(project.id, conversation.id), undefined);
+    assert.ok(store.getTask(project.id, independent.id));
+    assert.equal(JSON.stringify(store.events(project.id)).includes(task.id), false);
+    assert.equal((await purge(cancelled.revision)).status, 204, 'retry remains idempotent');
+    assert.deepEqual(store.db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally { close(); }
+});
+
+test('reviewed purge rejects execution evidence and rolls back task removal if conversation purge fails', () => {
+  const { store, close } = setup();
+  try {
+    const project = store.createProject('Purge safety');
+    const make = (key: string) => {
+      const conversation = store.createConversation(project.id, key, null, false, 'engineering');
+      const message = store.addMessage(project.id, conversation.id, 'user', key);
+      const task = store.createConversationTask(project.id, conversation.id, message.id, key);
+      store.transitionTask(project.id, task.id, task.revision, 'cancelled');
+      store.deleteConversation(project.id, conversation.id);
+      return { conversation, task };
+    };
+    const first = make('evidence'), second = make('rollback');
+    store.db.prepare(`INSERT INTO task_run_leases(task_id,project_id,owner_id,lease_id,expires_at,updated_at) VALUES(?,?,?,?,?,?)`)
+      .run(first.task.id, project.id, 'owner', 'lease', '2099-01-01T00:00:00.000Z', new Date().toISOString());
+    assert.equal(store.conversationPurgeReview(project.id, first.conversation.id)?.reason, 'dependent-records');
+    assert.equal(store.permanentlyDeleteConversation(project.id, first.conversation.id, first.conversation.id, { id: first.task.id, revision: 1 }), 'review-conflict');
+    store.db.exec(`CREATE TRIGGER fail_reviewed_purge BEFORE DELETE ON conversations BEGIN SELECT RAISE(ABORT,'purge failure'); END`);
+    assert.throws(() => store.permanentlyDeleteConversation(project.id, second.conversation.id, second.conversation.id, { id: second.task.id, revision: 1 }), /purge failure/u);
+    assert.ok(store.getTask(project.id, second.task.id));
+    assert.ok(store.getConversation(project.id, second.conversation.id));
+    assert.ok(store.events(project.id).some(event => event.type === 'task.created' && JSON.stringify(event.payload).includes(second.task.id)));
+  } finally { close(); }
+});
+
 test('scheduled conversation purge rolls back the entire batch if a deletion fails', () => {
   const store = new Store(':memory:');
   try {

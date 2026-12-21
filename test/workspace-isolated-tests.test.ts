@@ -9,6 +9,39 @@ import { isolatedTestFingerprint, runIsolatedWorkspaceTests, selectIsolatedNodeT
 
 const addon = loadNativeWorkspaceAddon();
 
+test('real workspace test container enforces its runtime filesystem, network and privilege boundaries', {
+  skip: !addon || process.env.ECHA_TEST_DOCKER !== '1'
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-isolated-boundary-'));
+  try {
+    writeFileSync(join(root, 'boundary.test.js'), `
+      const test = require('node:test');
+      const assert = require('node:assert/strict');
+      const fs = require('node:fs');
+      const os = require('node:os');
+      test('container boundary', () => {
+        assert.equal(process.getuid(), 10001);
+        assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
+        const status = fs.readFileSync('/proc/self/status', 'utf8');
+        assert.match(status, /^CapEff:\\s+0+$/m);
+        assert.match(status, /^NoNewPrivs:\\s+1$/m);
+        const mounts = fs.readFileSync('/proc/mounts', 'utf8').split(' ');
+        assert.equal(mounts[1], '/');
+        assert.match(mounts[3], /(^|,)ro(,|$)/);
+        fs.writeFileSync('/workspace/probe.txt', 'bounded');
+        assert.equal(fs.readFileSync('/workspace/probe.txt', 'utf8'), 'bounded');
+        assert.throws(() => fs.writeFileSync('/etc/echa-probe', 'blocked'));
+      });`);
+    const identity = await captureWorkspaceDirectoryIdentity(root); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    try {
+      const result = await runIsolatedWorkspaceTests(identity, capability, addon!, new AbortController().signal);
+      assert.equal(result.exitCode, 0, result.output);
+      assert.equal(result.complete, true);
+    } finally { capability.close?.(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('isolated test results are rejected when the workspace changes after capture', {
   skip: !addon || process.env.ECHA_TEST_DOCKER !== '1'
 }, async () => {

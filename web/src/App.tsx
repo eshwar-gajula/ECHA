@@ -498,6 +498,13 @@ export function App() {
   const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [permanentDeleteConfirmId, setPermanentDeleteConfirmId] = useState<string | null>(null);
+  const purgeReviewQuery = useQuery({
+    queryKey: ['conversation-purge-review', activeProjectId, permanentDeleteConfirmId],
+    queryFn: ({ signal }) => {
+      if (!client || !activeProjectId || !permanentDeleteConfirmId) throw new Error('ECHA_PROJECT_NOT_READY');
+      return client.conversationPurgeReview(activeProjectId, permanentDeleteConfirmId, signal);
+    }, enabled: Boolean(client && activeProjectId && permanentDeleteConfirmId), staleTime: 0, gcTime: 0, retry: false
+  });
   const [conversationNameDraft, setConversationNameDraft] = useState('');
   const [conversationMutation, setConversationMutation] = useState<{ conversationId: string; kind: 'rename' | 'archive' | 'restore' | 'trash' | 'undelete' | 'purge' | 'end-temporary' } | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -787,6 +794,7 @@ export function App() {
   const conversationViewSelectRef = useRef<HTMLSelectElement | null>(null);
   const deleteConversationConfirmButtonRef = useRef<HTMLButtonElement | null>(null);
   const permanentDeleteButtonRef = useRef<HTMLButtonElement | null>(null);
+  const permanentDeleteCancelRef = useRef<HTMLButtonElement | null>(null);
   const conversationMutationRef = useRef<string | null>(null);
   const currentConversationRef = useRef<string | null>(null);
   const searchNavigationRequest = useRef<AbortController | null>(null);
@@ -1131,8 +1139,16 @@ export function App() {
 
   useEffect(() => {
     if (deleteConfirmId) requestAnimationFrame(() => deleteConversationConfirmButtonRef.current?.focus());
-    else if (permanentDeleteConfirmId) requestAnimationFrame(() => permanentDeleteButtonRef.current?.focus());
+    else if (permanentDeleteConfirmId) requestAnimationFrame(() => permanentDeleteCancelRef.current?.focus());
   }, [deleteConfirmId, permanentDeleteConfirmId]);
+
+  useEffect(() => {
+    if (!permanentDeleteConfirmId || !purgeReviewQuery.data?.eligible || purgeReviewQuery.isFetching) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === permanentDeleteCancelRef.current) permanentDeleteButtonRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [permanentDeleteConfirmId, purgeReviewQuery.data, purgeReviewQuery.isFetching]);
 
   useEffect(() => {
     if (!client || !activeProjectId || !activeConversation?.isTemporary || !activeConversation.expiresAt) return;
@@ -1941,7 +1957,10 @@ export function App() {
     conversationMutationRef.current = conversation.id;
     setConversationMutation({ conversationId: conversation.id, kind: 'purge' });
     try {
-      const result = await client.permanentlyDeleteConversation(activeProjectId, conversation.id);
+      const review = purgeReviewQuery.data;
+      if (!review || review.conversationId !== conversation.id || !review.eligible) return;
+      const result = await client.permanentlyDeleteConversation(activeProjectId, conversation.id,
+        review.task ? { id: review.task.id, revision: review.task.revision } : undefined);
       if (result !== null) throw new Error('The server returned an unexpected response while purging the conversation.');
       clearConversationDraft(conversation.id);
       setTrashedConversations(current => current.filter(item => item.id !== conversation.id));
@@ -1954,7 +1973,11 @@ export function App() {
         focusConversationAfterAction(next?.id);
       } else focusConversationAfterAction(activeConversationId ?? undefined);
       setNotice(`Permanently deleted “${conversation.title}”. Independent branches and copies remain unless deleted separately.`); setError('');
-    } catch (problem) { setError(friendlyError(problem)); }
+    } catch (problem) {
+      setError(problem instanceof ApiError && problem.code === 'CONVERSATION_PURGE_REVIEW_CONFLICT'
+        ? 'The task or its dependencies changed. Review the current state before trying again.' : friendlyError(problem));
+      void purgeReviewQuery.refetch();
+    }
     finally {
       if (conversationMutationRef.current === conversation.id) {
         conversationMutationRef.current = null;
@@ -3676,11 +3699,19 @@ export function App() {
                       <button className="text-button" type="button" disabled={conversationControlsBusy} onClick={() => { setDeleteConfirmId(null); focusConversationAfterAction(conversation.id); }}>Cancel</button>
                     </div>
                   </div> : permanentDeleteConfirmId === conversation.id ? <div className="conversation-confirmation" role="group" aria-labelledby={`confirm-purge-label-${conversation.id}`}>
-                    <p id={`confirm-purge-label-${conversation.id}`} className="help-text">Permanently delete only this conversation? This cannot be undone. Independent branches and copies remain and must be deleted separately.</p>
+                    <p id={`confirm-purge-label-${conversation.id}`} className="help-text">Permanently delete this conversation? This cannot be undone. Independent branches and copies remain and must be deleted separately.</p>
+                    {purgeReviewQuery.isPending && <p role="status">Checking linked task data…</p>}
+                    {purgeReviewQuery.isError && <p role="alert">Could not review this conversation. <button className="text-button" type="button" onClick={() => void purgeReviewQuery.refetch()}>Retry review</button></p>}
+                    {purgeReviewQuery.data?.task && <p className="help-text">Linked task {purgeReviewQuery.data.task.id}: {purgeReviewQuery.data.task.objective} ({purgeReviewQuery.data.task.state}).
+                      {purgeReviewQuery.data.eligible && ' Confirming also permanently deletes this task.'}</p>}
+                    {purgeReviewQuery.data && !purgeReviewQuery.data.eligible && <p role="alert">{purgeReviewQuery.data.reason === 'cancel-first'
+                      ? 'Only tasks cancelled directly from the queue can be deleted here. Cancel a queued task in Tasks, then refresh this review. Tasks that already ran need a separate retention workflow.'
+                      : 'This task has dependent records or history that cannot be safely deleted here. The conversation remains in Trash.'}
+                      <button className="text-button" type="button" onClick={() => void purgeReviewQuery.refetch()}>Refresh review</button></p>}
                     <div className="conversation-action-buttons">
-                      <button ref={permanentDeleteButtonRef} data-conversation-action="Confirm permanent deletion" className="primary-button danger-confirm" type="button" disabled={conversationControlsBusy}
+                      <button ref={permanentDeleteButtonRef} data-conversation-action="Confirm permanent deletion" className="primary-button danger-confirm" type="button" disabled={conversationControlsBusy || !purgeReviewQuery.data?.eligible || purgeReviewQuery.isFetching}
                         onClick={() => void permanentlyDeleteConversation(conversation)}>Confirm permanent deletion</button>
-                      <button className="text-button" type="button" disabled={conversationControlsBusy} onClick={() => { setPermanentDeleteConfirmId(null); focusConversationAfterAction(conversation.id); }}>Cancel</button>
+                      <button ref={permanentDeleteCancelRef} className="text-button" type="button" disabled={conversationControlsBusy} onClick={() => { setPermanentDeleteConfirmId(null); focusConversationAfterAction(conversation.id); }}>Cancel</button>
                     </div>
                   </div> : <>
                     {!conversation.archivedAt && !conversation.deletedAt && !conversation.isTemporary && <button data-conversation-action="Rename" className="text-button" type="button" onClick={() => startConversationRename(conversation)} disabled={conversationControlsBusy}>Rename</button>}
@@ -4282,6 +4313,7 @@ export function App() {
             <details className="composer-media-capture" onToggle={event => setCapturePanelOpen(event.currentTarget.open)}>
                 <summary>Capture camera, screen or video frame</summary>
                 {capturePanelOpen && <Suspense fallback={<p role="status">Loading capture controls…</p>}><MediaCapture scopeId={activeProjectId ? JSON.stringify([activeProjectId, activeConversationId, conversationView]) : null}
+                  projectId={activeProjectId} assetClient={client}
                   disabled={!canStageAttachments || !capturePanelOpen} onCapture={file => {
                     if (canStageAttachments) stageAttachmentFiles([file]);
                   }} /></Suspense>}

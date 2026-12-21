@@ -7,6 +7,21 @@ export const PROBE_CAPABILITIES = ['chat', 'stream', 'structured-output', 'tools
 export type ProbeCapability = typeof PROBE_CAPABILITIES[number];
 export type CapabilityOutcome = 'passed' | 'invalid-result' | 'authentication-required' | 'unavailable' | 'timeout';
 export type ModelCapabilityReport = { checkedAt: string; checks: Record<ProbeCapability, { outcome: CapabilityOutcome; elapsedMs: number }> };
+
+/** Treat persisted diagnostic records as untrusted after a restart. */
+export function recentCapabilityReport(value: unknown, now = Date.now()): ModelCapabilityReport | null {
+  if (!value || typeof value !== 'object') return null;
+  const report = value as Partial<ModelCapabilityReport>;
+  if (typeof report.checkedAt !== 'string' || !report.checks || typeof report.checks !== 'object') return null;
+  const checked = Date.parse(report.checkedAt);
+  if (!Number.isFinite(checked) || checked > now || now - checked > 15 * 60_000) return null;
+  for (const capability of PROBE_CAPABILITIES) {
+    const check = report.checks[capability];
+    if (!check || !['passed', 'invalid-result', 'authentication-required', 'unavailable', 'timeout'].includes(check.outcome) ||
+        !Number.isSafeInteger(check.elapsedMs) || check.elapsedMs < 0 || check.elapsedMs > 300_000) return null;
+  }
+  return report as ModelCapabilityReport;
+}
 type Messages = Array<{ role: string; content: string }>;
 type ProbeOperations = {
   chat(messages: Messages, format?: StructuredOutputFormat): Promise<unknown>;
@@ -61,7 +76,9 @@ export async function inspectProbeStream(response: Response, signal: AbortSignal
       }
     }
     signal.throwIfAborted();
-    return terminal && frames > 1 && output.includes('STREAM');
+    // Some models omit the label while still streaming the requested sequence.
+    const expected = /\bSTREAM\b/iu.test(output) || /\bone\s+two\s+three\s+four\s+five\b/iu.test(output);
+    return terminal && frames > 1 && expected;
   } finally {
     signal.removeEventListener('abort', abort);
     void reader.cancel().catch(() => {}); reader.releaseLock();
@@ -108,26 +125,39 @@ export async function inspectModelCapabilities(operations: ProbeOperations, sign
 
 /** Bounded diagnostic history. Identifiers are hashed and no prompt, output, URL or credential is stored. */
 export class ModelCapabilityHistory {
+  private routeKeys = new Set<string>();
+  private keysCheckedAt = 0;
   constructor(private readonly db: DatabaseSync) {
     db.exec(`CREATE TABLE IF NOT EXISTS model_capability_history (
       route_key TEXT PRIMARY KEY, checked_ms INTEGER NOT NULL, report TEXT NOT NULL)`);
   }
-  private key(providerId: string, modelId: string, privacy: string): string {
-    return createHash('sha256').update(JSON.stringify([providerId, modelId, privacy])).digest('hex');
+  private key(providerId: string, modelId: string, privacy: string, binding?: string): string {
+    return createHash('sha256').update(JSON.stringify(binding ? [providerId, modelId, privacy, binding] : [providerId, modelId, privacy])).digest('hex');
   }
-  get(providerId: string, modelId: string, privacy: string): ModelCapabilityReport | null {
-    const row = this.db.prepare('SELECT report FROM model_capability_history WHERE route_key=?').get(this.key(providerId, modelId, privacy)) as { report: string } | undefined;
-    return row ? JSON.parse(row.report) as ModelCapabilityReport : null;
+  get(providerId: string, modelId: string, privacy: string, binding?: string): ModelCapabilityReport | null {
+    const row = this.db.prepare('SELECT report FROM model_capability_history WHERE route_key=?').get(this.key(providerId, modelId, privacy, binding)) as { report: string } | undefined;
+    if (!row) return null;
+    try { return JSON.parse(row.report) as ModelCapabilityReport; } catch { return null; }
   }
-  record(providerId: string, modelId: string, privacy: string, report: ModelCapabilityReport): void {
+  /** Avoid a database query per catalog entry when routing large provider catalogs. */
+  routingEvidence(providerId: string, modelId: string, privacy: string, binding: string): unknown {
+    if (Date.now() - this.keysCheckedAt > 5000) {
+      const rows = this.db.prepare('SELECT route_key FROM model_capability_history').all() as Array<{ route_key: string }>;
+      this.routeKeys = new Set(rows.map(row => row.route_key));
+      this.keysCheckedAt = Date.now();
+    }
+    return this.routeKeys.has(this.key(providerId, modelId, privacy, binding)) ? this.get(providerId, modelId, privacy, binding) : null;
+  }
+  record(providerId: string, modelId: string, privacy: string, report: ModelCapabilityReport, binding?: string): void {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare(`INSERT INTO model_capability_history(route_key,checked_ms,report) VALUES(?,?,?)
         ON CONFLICT(route_key) DO UPDATE SET checked_ms=excluded.checked_ms,report=excluded.report`)
-        .run(this.key(providerId, modelId, privacy), Date.parse(report.checkedAt), JSON.stringify(report));
+        .run(this.key(providerId, modelId, privacy, binding), Date.parse(report.checkedAt), JSON.stringify(report));
       this.db.exec(`DELETE FROM model_capability_history WHERE route_key IN (SELECT route_key FROM model_capability_history
         ORDER BY checked_ms DESC, route_key LIMIT -1 OFFSET 256)`);
       this.db.exec('COMMIT');
+      this.keysCheckedAt = 0;
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 }
@@ -137,7 +167,10 @@ export class ModelCapabilityDiagnostics {
   private active = false;
   private readonly history: ModelCapabilityHistory;
   constructor(db: DatabaseSync) { this.history = new ModelCapabilityHistory(db); }
-  get(providerId: string, modelId: string, privacy: Privacy) { return this.history.get(providerId, modelId, privacy); }
+  get(providerId: string, modelId: string, privacy: Privacy, binding?: string) { return this.history.get(providerId, modelId, privacy, binding); }
+  routingEvidence(providerId: string, modelId: string, privacy: Privacy, binding: string) {
+    return this.history.routingEvidence(providerId, modelId, privacy, binding);
+  }
   async verify(registry: ModelRegistry, privacy: Privacy, providerId: string, modelId: string, parent: AbortSignal) {
     if (this.active) throw new Error('CAPABILITY_PROBE_BUSY');
     this.active = true;
@@ -145,7 +178,7 @@ export class ModelCapabilityDiagnostics {
       const signal = AbortSignal.any([parent, AbortSignal.timeout(90_000)]);
       const result = await registry.verifyCapabilities(privacy, providerId, modelId, signal);
       parent.throwIfAborted();
-      this.history.record(providerId, modelId, privacy, result);
+      this.history.record(providerId, modelId, privacy, result, registry.capabilityBinding(providerId));
       return result;
     } finally { this.active = false; }
   }

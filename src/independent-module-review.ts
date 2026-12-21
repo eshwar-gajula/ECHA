@@ -80,10 +80,30 @@ export function reviewWorkspaceModuleLinks(files: Record<string, string>, limit 
       if (diagnostic.start !== undefined) add(diagnostic.start, 'syntax-error');
     }
     const inspectModuleSpecifier = (literal: import('typescript-compiler').StringLiteralLike): void => {
-      if (!/^\.\.?\/.+\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(literal.text) || literal.text.includes('\\')) return;
+      const specifier = literal.text;
+      if (!/^\.\.?(?:\/|$)/u.test(specifier) || /[\\?#]/u.test(specifier)) return;
+      const explicit = /\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(specifier);
       const target = posix.normalize(posix.join(posix.dirname(path), literal.text));
-      if (!target.startsWith('../') && isSecurityReviewPath(target) &&
-          !ts.resolveModuleName(literal.text, file.fileName, options, host).resolvedModule) {
+      if (target === '..' || target.startsWith('../') || target.startsWith('/')) return;
+      if (explicit) {
+        if (isSecurityReviewPath(target) && !ts.resolveModuleName(specifier, file.fileName, options, host).resolvedModule) {
+          add(literal.getStart(file), 'unresolved-relative-module');
+        }
+        return;
+      }
+      // Treat only extensionless source paths as modules. Asset imports and
+      // query suffixes have project-specific loader semantics. Match the same
+      // captured candidates as the isolated test preparer, including indexes
+      // and Node ESM/CJS extensions that Bundler resolution may omit.
+      if (target !== '.' && posix.extname(target)) return;
+      const base = target === '.' ? '' : target;
+      const extensions = ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx'];
+      const candidates = [...(base ? extensions.map(ext => base + ext) : []),
+        ...extensions.map(ext => (base ? base + '/' : '') + 'index' + ext)];
+      // Never reveal or report a reference to an excluded private directory.
+      if (!candidates.some(isSecurityReviewPath)) return;
+      if (!candidates.some(candidate => sources.has('/workspace/' + candidate)) &&
+          !ts.resolveModuleName(specifier, file.fileName, options, host).resolvedModule) {
         add(literal.getStart(file), 'unresolved-relative-module');
       }
     };
@@ -92,9 +112,11 @@ export function reviewWorkspaceModuleLinks(files: Record<string, string>, limit 
     // require calls in both languages, using the captured-only compiler host.
     const inspectRuntimeImports = (node: import('typescript-compiler').Node): void => {
       if (findings.length >= limit) return;
-      if (/\.(?:js|jsx|mjs|cjs)$/iu.test(path) && (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-          node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
-        inspectModuleSpecifier(node.moduleSpecifier);
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+        // TypeScript already reports explicit source extensions below.
+        if (/\.(?:js|jsx|mjs|cjs)$/iu.test(path) || !/\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(node.moduleSpecifier.text)) {
+          inspectModuleSpecifier(node.moduleSpecifier);
+        }
       }
       if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]!)) {
         const expression = node.expression;
