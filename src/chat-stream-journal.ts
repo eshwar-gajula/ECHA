@@ -161,11 +161,35 @@ export class ChatStreamJournal {
     const ownsRun = () => !this.disposed && !!owner && this.controllers.get(key) === owner && !owner.signal.aborted;
     const finish = (state: Run['state']) => { if (ownsRun()) this.finish(scope, id, state); };
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let abort: (() => void) | undefined;
     try {
-      const result = await response;
+      // A provider may ignore cancellation while opening or reading a stream.
+      // Release the recorder promptly and discard any response that arrives late.
+      if (!owner || !ownsRun()) {
+        void response.then(result => result.body?.cancel(), () => {}).catch(() => {});
+        return;
+      }
+      const cancelled = new Promise<never>((_, reject) => {
+        abort = () => {
+          if (reader) void reader.cancel().catch(() => {});
+          reject(new Error('CHAT_RUN_CANCELLED'));
+        };
+        owner.signal.addEventListener('abort', abort, { once: true });
+      });
+      const opening = response.then(result => {
+        if (!ownsRun()) {
+          void result.body?.cancel().catch(() => {});
+          throw new Error('CHAT_RUN_CANCELLED');
+        }
+        return result;
+      });
+      const result = await Promise.race([opening, cancelled]);
       if (this.disposed) { if (result.body) void result.body.cancel().catch(() => {}); return; }
       if (!ownsRun()) { if (result.body) void result.body.cancel().catch(() => {}); return; }
-      if (!result.ok || !result.body) { finish('failed'); return; }
+      if (!result.ok || !result.body) {
+        void result.body?.cancel().catch(() => {});
+        finish('failed'); return;
+      }
       reader = result.body.getReader();
       const decoder = new TextDecoder('utf-8', { fatal: true });
       let pending = '', sequence = 0, bytes = 0, doneMarker = false;
@@ -182,8 +206,10 @@ export class ChatStreamJournal {
         update.run(sequence, bytes, scope, id);
       };
       for (;;) {
+        // Cancelling a Web Streams reader resolves its pending read immediately,
+        // even when the underlying source's cancel promise never settles.
         const part = await reader.read();
-        if (this.disposed) { void reader.cancel().catch(() => {}); return; }
+        if (!ownsRun()) throw new Error('CHAT_RUN_CANCELLED');
         pending += decoder.decode(part.value, { stream: !part.done });
         if (Buffer.byteLength(pending, 'utf8') > MAX_BYTES) throw new Error('CHAT_RUN_LIMIT');
         let separator: RegExpExecArray | null;
@@ -199,7 +225,10 @@ export class ChatStreamJournal {
       finish('failed');
       owner?.abort();
       if (reader) void reader.cancel().catch(() => {});
-    } finally { reader?.releaseLock(); }
+    } finally {
+      if (abort) owner?.signal.removeEventListener('abort', abort);
+      reader?.releaseLock();
+    }
   }
 
   subscribe(scope: string, id: string, after: number, signal?: AbortSignal): ReadableStream<Uint8Array> | undefined {

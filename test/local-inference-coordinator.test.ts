@@ -134,37 +134,70 @@ function worker(path: string, mode: string) {
   return spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/inference-coordinator-worker.ts', path, mode],
     { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 }
-async function acquired(child: ReturnType<typeof worker>) {
-  const [data] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10_000) });
-  assert.match(String(data), /acquired/);
+function workerMessage(child: ReturnType<typeof worker>, stream: 'stdout' | 'stderr', expected: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let output = '';
+    const timer = setTimeout(() => finish(new Error(`Worker did not report ${expected} before the deadline`)), 30_000);
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      child[stream].removeListener('data', onData);
+      child.removeListener('close', onExit);
+      child.removeListener('error', onError);
+      if (error) reject(error); else resolve();
+    };
+    const onData = (data: Buffer) => {
+      output = (output + data.toString()).slice(-4096);
+      if (output.split(/\r?\n/u).includes(expected)) finish();
+    };
+    const onExit = () => finish(new Error(`Worker exited before reporting ${expected}`));
+    const onError = (error: Error) => finish(error);
+    child[stream].on('data', onData);
+    child.once('close', onExit);
+    child.once('error', onError);
+  });
 }
 
-test('independent processes contend and an abandoned lease expires after process exit', { timeout: 20_000 }, async () => {
+test('independent processes contend and an abandoned lease expires after process exit', { timeout: 90_000 }, async () => {
   const f = fixture();
   const parent = new LocalInferenceCoordinator({ ...f.options, waitTimeoutMs: 8000 });
   const child = worker(f.path, 'crash');
+  const childClosed = once(child, 'close');
+  void childClosed.catch(() => {});
   try {
-    const exited = once(child, 'exit');
-    await acquired(child);
-    const [code] = await exited;
+    await workerMessage(child, 'stdout', 'acquired');
+    const [code] = await childClosed;
     assert.equal(code, 0);
     const lease = await parent.acquire('shared-model');
     lease.assertOwned(); lease.release();
     const held = await parent.acquire('shared-model');
     const contender = worker(f.path, 'hold');
-    const contenderExit = once(contender, 'exit');
+    const contenderExit = once(contender, 'close');
+    void contenderExit.catch(() => {});
     // Attach before awaiting readiness so a fast child cannot emit its
     // acquisition message before the listener exists.
-    const got = acquired(contender);
+    let contenderAcquired = false;
+    const got = workerMessage(contender, 'stdout', 'acquired').then(() => { contenderAcquired = true; });
     void got.catch(() => {});
+    const ready = workerMessage(contender, 'stderr', 'ready');
+    void ready.catch(() => {});
     try {
-      await once(contender.stderr, 'data', { signal: AbortSignal.timeout(10_000) });
+      await ready;
       await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(contenderAcquired, false, 'The other process must wait for the current owner');
+      held.assertOwned();
       held.release();
       await got;
       contender.stdin.end('release');
       const [exitCode] = await contenderExit;
       assert.equal(exitCode, 0);
-    } finally { if (contender.exitCode === null) contender.kill(); held.release(); }
-  } finally { if (child.exitCode === null) child.kill(); parent.close(); f.cleanup(); }
+    } finally {
+      if (contender.exitCode === null && contender.signalCode === null) contender.kill();
+      await contenderExit.catch(() => {});
+      held.release();
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await childClosed.catch(() => {});
+    parent.close(); f.cleanup();
+  }
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,7 +9,9 @@ import { verifiedKnowledgeSearch } from '../src/knowledge-search-verification.js
 import { Store } from '../src/storage.js';
 
 test('legacy indexed secrets and private paths are withheld without altering the index', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'echa-legacy-knowledge-'));
+  // Production sync stores the canonical workspace root. Windows temp paths
+  // can contain 8.3 aliases, so match that contract in this legacy fixture.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'echa-legacy-knowledge-')));
   const store = new Store(':memory:');
   try {
     const project = store.createProject('Legacy index');
@@ -38,7 +40,7 @@ test('legacy indexed secrets and private paths are withheld without altering the
 });
 
 test('a corrupted stored excerpt cannot escape through an otherwise valid source', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'echa-legacy-excerpt-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'echa-legacy-excerpt-')));
   const store = new Store(':memory:');
   try {
     const project = store.createProject('Excerpt');

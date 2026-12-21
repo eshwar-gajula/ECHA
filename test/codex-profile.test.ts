@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join, parse, relative, resolve, sep } from 'node:path';
 import test from 'node:test';
@@ -256,7 +256,8 @@ test('returned factory uses an isolated profile and rechecks the actual workspac
     const actualTaskSession = fake.sessionMethods.at(-1);
     assert.ok(actualTaskSession?.includes('account/read'));
     assert.equal(actualTaskSession?.filter(method => method === 'command/exec').length, 4);
-    assert.ok(fake.sessionCommandPaths.at(-1)?.some(path => path.startsWith(profilePath + (profilePath.includes('\\') ? '\\' : '/')) && path.includes('.echa-codex-denied-2-')));
+    const canonicalProfile = await realpath(profilePath);
+    assert.ok(fake.sessionCommandPaths.at(-1)?.some(path => path.startsWith(canonicalProfile + sep) && path.includes('.echa-codex-denied-2-')));
     if (process.platform === 'win32') assert.ok(actualTaskSession?.includes('windowsSandbox/readiness'));
   });
 });

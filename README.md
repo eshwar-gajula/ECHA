@@ -48,6 +48,7 @@ The [architecture overview](docs/ARCHITECTURE.md) gives the high-level design. T
 ## Explore
 
 - [Architecture overview](docs/ARCHITECTURE.md) describes the runtime, trust boundaries and source layout.
+- [Master requirements](ECHA.md), [deliverables](DELIVERABLE.md), [implementation mandate](PROMPT.md) and [system architecture](System-Architecture.md) define the product and its acceptance gates.
 - [Installation and development](CONTRIBUTING.md) covers prerequisites, setup, tests and contribution workflow.
 - [Roadmap](docs/ROADMAP.md) tracks the remaining product work and release gates.
 - [Security policy](SECURITY.md) explains ECHA's legitimate defensive purpose and reporting guidance.

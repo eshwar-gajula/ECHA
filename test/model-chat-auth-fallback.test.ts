@@ -10,6 +10,35 @@ const providers: ProviderConfig[] = [
 const messages = [{ role: 'user', content: 'Test request' }];
 const schema = { type: 'object', properties: { result: { type: 'string' } }, required: ['result'], additionalProperties: false };
 
+test('non-cooperative provider cancellation cannot stall discovery or local inference fallback', async () => {
+  const cancelled: string[] = [], attempts: string[] = [];
+  let catalogAttempts = 0;
+  const stubborn = (label: string, status: number) => new Response(new ReadableStream({
+    cancel() { cancelled.push(label); return new Promise<void>(() => {}); }
+  }), { status });
+  const registry = new ModelRegistry(providers, (async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const provider = providers.find(candidate => new URL(candidate.baseUrl).origin === url.origin)!;
+    if (url.pathname.endsWith('/models')) {
+      if (provider.id === 'local-a' && catalogAttempts++ === 0) return stubborn('catalog-retry', 503);
+      return Response.json({ data: [{ id: provider.id + '-model', capabilities: ['chat'] }] });
+    }
+    attempts.push(provider.id);
+    if (provider.id === 'local-a') return stubborn('auth-fallback', 401);
+    if (provider.id === 'cloud') throw new Error('local-only route escaped');
+    return Response.json({ choices: [{ message: { content: 'ok' } }] });
+  }) as typeof fetch, { retryDelayMs: 0 });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([registry.chat('local-only', messages), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('PROVIDER_CLEANUP_STALLED')), 3000);
+    })]);
+    assert.match(JSON.stringify(result), /ok/u);
+    assert.deepEqual(attempts, ['local-a', 'local-b']);
+    assert.deepEqual(cancelled, ['catalog-retry', 'auth-fallback']);
+  } finally { clearTimeout(timer); registry.dispose(); }
+});
+
 for (const status of [401, 403]) {
   for (const structured of [false, true]) {
     test(`chat ${structured ? 'structured output' : 'text'} falls back after HTTP ${status} within local-only scope`, async () => {

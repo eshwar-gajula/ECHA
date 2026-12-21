@@ -246,7 +246,11 @@ function commandExecParams(cwd: string, readableRoot: string, filePath: string):
 type OwnedProbeDirectory = { path: string; dev: bigint; ino: bigint };
 
 async function createOwnedProbeDirectory(parent: string, prefix: string): Promise<OwnedProbeDirectory> {
-  const path = await mkdtemp(join(parent, prefix));
+  // TMP and home may be Windows 8.3 aliases. Use the resolved parent for
+  // creation and subsequent identity-bound cleanup.
+  const canonicalParent = await realpath(parent).catch(() => undefined);
+  if (!canonicalParent) throw profileError();
+  const path = await mkdtemp(join(canonicalParent, prefix));
   const [info, canonicalPath] = await Promise.all([
     lstat(path, { bigint: true }).catch(() => undefined),
     realpath(path).catch(() => undefined)
@@ -350,7 +354,8 @@ export async function probeCodexRestrictedReadBoundary(options: IsolatedCodexFac
   let result: RestrictedReadProbeResult = { verified: false, reason: 'APP_SERVER_UNAVAILABLE' };
   let workspaceIdentity: WorkspaceDirectoryIdentity | undefined;
   try {
-    probeRoot = await mkdtemp(join(tmpdir(), 'echa-codex-sandbox-probe-'));
+    const canonicalTemp = await realpath(tmpdir());
+    probeRoot = await mkdtemp(join(canonicalTemp, 'echa-codex-sandbox-probe-'));
     const profilePath = join(probeRoot, 'profile');
     const workspacePath = join(probeRoot, 'workspace');
     await mkdir(workspacePath);

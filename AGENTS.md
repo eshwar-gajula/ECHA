@@ -1,6 +1,6 @@
 # ECHA implementation instructions
 
-The normative product requirements are in `../ECHA.md`, `../DELIVERABLE.md`, `../PROMPT.md` and `../System-Architecture.md`. Before each implementation session, read those with `docs/implementation/TRACEABILITY.md`, `docs/implementation/state.json`, `docs/implementation/PROGRESS.md`, `docs/implementation/BLOCKERS.md`, `docs/implementation/TEST_RESULTS.md`, `docs/implementation/INFRASTRUCTURE.md`, `docs/implementation/SPEC_RECONCILIATION.md`, `docs/implementation/QUEUE.md` and `docs/implementation/TECHNOLOGY_ALIGNMENT.md`. The technology alignment records public source boundaries and integration decisions; it does not replace the master requirements.
+The normative product requirements are in `ECHA.md`, `DELIVERABLE.md`, `PROMPT.md` and `System-Architecture.md`. Before each implementation session, read those with `docs/implementation/TRACEABILITY.md`, `docs/implementation/state.json`, `docs/implementation/PROGRESS.md`, `docs/implementation/BLOCKERS.md`, `docs/implementation/TEST_RESULTS.md`, `docs/implementation/INFRASTRUCTURE.md`, `docs/implementation/SPEC_RECONCILIATION.md`, `docs/implementation/QUEUE.md` and `docs/implementation/TECHNOLOGY_ALIGNMENT.md`. The technology alignment records public source boundaries and integration decisions; it does not replace the master requirements.
 
 ## Working rules
 

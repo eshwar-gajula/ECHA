@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const source = resolve('..', 'ECHA.md');
+const source = resolve('ECHA.md');
 const lines = readFileSync(source, 'utf8').split(/\r?\n/);
 const requirements = lines.flatMap((line, index) => {
   const match = /^## (\d{1,3})\. (.+)$/.exec(line);
@@ -56,7 +56,7 @@ const partial = new Map([
 ]);
 const rows = requirements.map(({ id, title, line }) => {
   const note = partial.get(id);
-  return `| ${String(id).padStart(3, '0')} | ${title.replaceAll('|', '\\|')} | [ECHA.md](../../../ECHA.md#L${line}) | ${note ?? '—'} | ${note ? 'See TEST_RESULTS.md where applicable' : '—'} | ${note ? 'Partial' : 'Not started'} |`;
+  return `| ${String(id).padStart(3, '0')} | ${title.replaceAll('|', '\\|')} | [ECHA.md](../../ECHA.md#L${line}) | ${note ?? '—'} | ${note ? 'See TEST_RESULTS.md where applicable' : '—'} | ${note ? 'Partial' : 'Not started'} |`;
 });
 const output = `# Requirement traceability\n\nGenerated from the 104 headings in the normative ECHA.md on 2026-12-04. Status is evidence based; a partial row does not satisfy its acceptance gate. The source file is in the parent directory of this repository. DELIVERABLE.md is the release contract for every row.\n\n| ID | Requirement | Source | Current implementation | Evidence | Status |\n|---|---|---|---|---|---|\n${rows.join('\n')}`;
 writeFileSync('docs/implementation/TRACEABILITY.md', output);

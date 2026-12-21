@@ -2,7 +2,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HomeTaskComposer, isHomeTaskSubmitShortcut, submitHomeTaskDraft } from '../src/ui/home-task-composer';
+import { HomeTaskComposer, isHomeTaskSubmitShortcut, submitHomeTaskDraft, shouldRestoreHomeComposerFocus } from '../src/ui/home-task-composer';
+
+test('home task actions restore focus only when the user has not moved it', () => {
+  const trigger = {}, body = {}, elsewhere = {};
+  assert.equal(shouldRestoreHomeComposerFocus(trigger, trigger, body), true);
+  assert.equal(shouldRestoreHomeComposerFocus(body, trigger, body), true);
+  assert.equal(shouldRestoreHomeComposerFocus(null, trigger, body), true);
+  assert.equal(shouldRestoreHomeComposerFocus(elsewhere, trigger, body), false);
+});
+
+test('local cancellation exposes a labelled action and accessible busy state', () => {
+  const html = renderToStaticMarkup(createElement(HomeTaskComposer, { projectName: 'Project', onCreateTask: async () => true,
+    onCancelLocalTask: async () => true, onOpenChat: () => {} }));
+  assert.match(html, /aria-busy="false"[^>]*>Cancel local task/u);
+});
 
 test('quick task submission handles rejection and explicit failure without throwing', async () => {
   let received = '';

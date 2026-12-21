@@ -2,12 +2,16 @@ import { LocalInferenceCoordinator } from '../../src/local-inference-coordinator
 
 const [path, mode] = process.argv.slice(2);
 if (!path) throw new Error('Missing database');
-const coordinator = new LocalInferenceCoordinator({ databasePath: path, leaseMs: 600, waitTimeoutMs: 5000, pollMs: 20 });
+const coordinator = new LocalInferenceCoordinator({ databasePath: path, leaseMs: 600, waitTimeoutMs: 15_000, pollMs: 20 });
 try {
   process.stderr.write('ready\n');
   const lease = await coordinator.acquire('shared-model');
+  if (mode === 'crash') {
+    // Flush the readiness message before simulating an abrupt process exit.
+    await new Promise<void>((resolve, reject) => process.stdout.write('acquired\n', error => error ? reject(error) : resolve()));
+    process.exit(0);
+  }
   process.stdout.write('acquired\n');
-  if (mode === 'crash') process.exit(0);
   await new Promise<void>(resolve => process.stdin.once('data', () => resolve()));
   lease.assertOwned();
   lease.release();

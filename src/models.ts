@@ -699,15 +699,18 @@ export class ModelRegistry {
         if (attempt === 0 && error instanceof TypeError) { await wait(this.retryDelayMs, signal).catch(() => signal?.throwIfAborted()); continue; }
         return { providerId: config.id, status: 'unavailable', models: [] };
       }
-      if (response.status === 401 || response.status === 403) return { providerId: config.id, status: 'auth-required', models: [] };
+      if (response.status === 401 || response.status === 403) {
+        void response.body?.cancel().catch(() => {});
+        return { providerId: config.id, status: 'auth-required', models: [] };
+      }
       const delay = response.status === 429 ? (retryAfterMs(response) ?? this.retryDelayMs) : undefined;
       if (response.status === 429 && delay !== undefined && delay > MAX_INLINE_RETRY_DELAY_MS) {
         this.catalogRateLimitUntil.set(config.id, Math.max(this.catalogRateLimitUntil.get(config.id) ?? 0, Date.now() + delay));
-        await response.body?.cancel().catch(() => {});
+        void response.body?.cancel().catch(() => {});
         return { providerId: config.id, status: 'unavailable', models: [] };
       }
       if (attempt === 0 && (response.status === 429 || response.status >= 500)) {
-        await response.body?.cancel().catch(() => {});
+        void response.body?.cancel().catch(() => {});
         await wait(delay ?? this.retryDelayMs, signal);
         continue;
       }
@@ -716,7 +719,10 @@ export class ModelRegistry {
       if (response.status === 429 && delay !== undefined && delay > 0) {
         this.catalogRateLimitUntil.set(config.id, Math.max(this.catalogRateLimitUntil.get(config.id) ?? 0, Date.now() + delay));
       }
-      if (!response.ok) return { providerId: config.id, status: 'unavailable', models: [] };
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        return { providerId: config.id, status: 'unavailable', models: [] };
+      }
       try {
         const body: unknown = await boundedJson(response, probeSignal, MAX_MODEL_CATALOG_BYTES);
         if (!body || typeof body !== 'object' || !('data' in body) || !Array.isArray(body.data) || body.data.length > MAX_PROVIDER_MODELS) {
@@ -988,7 +994,7 @@ export class ModelRegistry {
               const tagsUrl = ollamaGenerationEndpoint(config.baseUrl).replace(/\/api\/chat$/u, '/api/tags');
               const tags = await fetchWithDeadline(this.fetcher, tagsUrl, { signal: attemptSignal, redirect: 'error' }, attemptSignal);
               if (tags.ok) modelBytes = ollamaInstalledModelBytes(await boundedJson(tags, attemptSignal, MAX_MODEL_CATALOG_BYTES), payload.model);
-              else await tags.body?.cancel().catch(() => {});
+              else void tags.body?.cancel().catch(() => {});
             } catch { signal.throwIfAborted(); }
           }
           if (modelBytes && canRetryOllamaOnCpu(body, options, modelBytes)) {
@@ -1012,7 +1018,7 @@ export class ModelRegistry {
           this.rateLimitUntil.set(config.id, Math.max(this.rateLimitUntil.get(config.id) ?? 0, Date.now() + delay));
         }
         if (attempt === 0 && (delay !== undefined || response.status >= 500)) {
-          await response.body?.cancel().catch(() => {});
+          void response.body?.cancel().catch(() => {});
           await wait(delay ?? this.retryDelayMs, signal);
           continue;
         }
@@ -1084,15 +1090,15 @@ export class ModelRegistry {
         if (!response.ok) {
           if (responseFormat && [400, 404, 415, 422].includes(response.status)) {
             lastError = new Error('STRUCTURED_OUTPUT_UNSUPPORTED');
-            await response.body?.cancel().catch(() => {});
+            void response.body?.cancel().catch(() => {});
             continue;
           }
           lastError = new Error(`PROVIDER_HTTP_${response.status}`);
           // Authentication can fail for one provider while another eligible
           // route remains usable. Explicit selections still produce only one
           // route, and privacy filtering is applied before this loop.
+          void response.body?.cancel().catch(() => {});
           if (response.status !== 401 && response.status !== 403 && response.status !== 429 && response.status < 500) throw lastError;
-          await response.body?.cancel().catch(() => {});
           continue;
         }
         const result = await boundedJson(response, responseSignal);
@@ -1169,13 +1175,13 @@ export class ModelRegistry {
           { model: model.id, messages, stream: true, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) }, routeSignal, deadline.routeMs);
         if (!response.ok) {
           lastError = new Error(`PROVIDER_HTTP_${response.status}`);
-          await response.body?.cancel().catch(() => {});
+          void response.body?.cancel().catch(() => {});
           if (response.status !== 401 && response.status !== 403 && response.status !== 429 && response.status < 500) break;
           continue;
         }
         if (!response.body || !response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
           lastError = new Error('PROVIDER_NOT_STREAMING');
-          await response.body?.cancel().catch(() => {});
+          void response.body?.cancel().catch(() => {});
           continue;
         }
         const result = await boundedStream(response, responseSignal);
@@ -1269,7 +1275,7 @@ export class ModelRegistry {
           }, routeSignal, deadline.routeMs, beforeProviderAttempt);
           if (!response.ok) {
             lastError = new Error(`PROVIDER_HTTP_${response.status}`);
-            await response.body?.cancel().catch(() => {});
+            void response.body?.cancel().catch(() => {});
             if (response.status !== 401 && response.status !== 403 && response.status !== 429 && response.status < 500) break;
             continue;
           }
@@ -1295,7 +1301,7 @@ export class ModelRegistry {
           beforeProviderAttempt);
         if (!response.ok) {
           lastError = new Error(`PROVIDER_HTTP_${response.status}`);
-          await response.body?.cancel().catch(() => {});
+          void response.body?.cancel().catch(() => {});
           if (response.status !== 401 && response.status !== 403 && response.status !== 429 && response.status < 500) break;
           continue;
         }

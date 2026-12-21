@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { terminateOwnedChild } from '../src/owned-child-cleanup.js';
 
@@ -15,16 +16,19 @@ test('owned child termination waits for close and releases process streams', asy
 });
 
 test('inherited output handles cannot keep cleanup pending indefinitely', async () => {
-  const child = spawn(process.execPath, ['-e', `
-    const {spawn} = require('node:child_process');
-    const grandchild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1000)'], {stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true});
-    grandchild.unref();
-  `], { stdio: 'pipe', windowsHide: true });
-  try {
-    await once(child, 'exit', { signal: AbortSignal.timeout(5000) });
-    assert.equal(await terminateOwnedChild(child, 30), false);
-    assert.equal(child.stdout.destroyed, true);
-  } finally { child.kill(); }
+  // Handle inheritance differs between Windows and POSIX. Model the exact
+  // exit-before-close state here; the preceding test exercises a real process.
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: 0, signalCode: null, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    kill: () => { throw new Error('An exited process must not be signalled'); },
+    unref: () => { unreferenced = true; }
+  });
+  let unreferenced = false;
+  assert.equal(await terminateOwnedChild(child as unknown as ChildProcess, 30), false);
+  assert.equal(child.stdout.destroyed, true);
+  assert.equal(child.stderr.destroyed, true);
+  assert.equal(child.stdin.destroyed, true);
+  assert.equal(unreferenced, true);
 });
 
 test('cleanup rejects invalid deadlines', () => {

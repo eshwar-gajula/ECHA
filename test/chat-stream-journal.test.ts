@@ -11,6 +11,43 @@ const frame = (content: string) => 'data: ' + JSON.stringify({ choices: [{ index
 const headers = { authorization: 'Bearer ' + ['fixture', 'gateway', 'access', 'credential'].join('-'), 'content-type': 'application/json' };
 const token = headers.authorization.slice(7);
 
+test('cancelled journal releases a pending provider opening and a stalled read', async () => {
+  const store = new Store(':memory:');
+  const journal = new ChatStreamJournal(store.db);
+  const bounded = async (operation: Promise<void>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { await Promise.race([operation, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('JOURNAL_STALLED')), 1000);
+    })]); } finally { clearTimeout(timer); }
+  };
+  try {
+    const opening = randomUUID(); journal.open('scope', opening, {});
+    let resolve!: (response: Response) => void, cancelled = 0;
+    const pending = new Promise<Response>(ok => { resolve = ok; });
+    const recording = journal.record('scope', opening, pending);
+    journal.cancel('scope', opening);
+    await bounded(recording);
+    resolve(new Response(new ReadableStream({ cancel() { cancelled++; return new Promise<void>(() => {}); } })));
+    await delay(0);
+    assert.equal(cancelled, 1, 'late provider response is discarded');
+
+    const reading = randomUUID(); journal.open('scope', reading, {});
+    const stalled = new Response(new ReadableStream({ cancel() { cancelled++; return new Promise<void>(() => {}); } }));
+    const read = journal.record('scope', reading, Promise.resolve(stalled));
+    await delay(0);
+    journal.cancel('scope', reading);
+    await bounded(read);
+    assert.equal(cancelled, 2);
+    assert.match(await new Response(journal.subscribe('scope', reading, 0)).text(), /cancelled/u);
+
+    const failed = randomUUID(); journal.open('scope', failed, {});
+    const error = new Response(new ReadableStream({ cancel() { cancelled++; return new Promise<void>(() => {}); } }), { status: 503 });
+    await bounded(journal.record('scope', failed, Promise.resolve(error)));
+    assert.equal(cancelled, 3);
+    assert.match(await new Response(journal.subscribe('scope', failed, 0)).text(), /failed/u);
+  } finally { journal.dispose(); store.close(); }
+});
+
 test('discovers and finalizes a scoped saved turn once across tabs without another inference', async () => {
   const store = new Store(':memory:'); let calls = 0;
   const registry = { streamChat: async () => {
