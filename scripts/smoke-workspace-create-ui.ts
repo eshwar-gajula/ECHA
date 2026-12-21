@@ -69,7 +69,15 @@ try {
   await until(button('Apply approved replacement')); await read(`${button('Apply approved replacement')}.click()`);
   await until(button('Rollback applied replacement'));
   assert.equal(await readFile(join(workspace, 'created.ts'), 'utf8'), 'export const created = true;\n');
-  console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, nativeCreate: true, reviewAndApply: true }));
+  await read(`window.confirm = () => false`);
+  await read(`${button('Rollback applied replacement')}.click()`);
+  assert.equal(await readFile(join(workspace, 'created.ts'), 'utf8'), 'export const created = true;\n');
+  await read(`window.confirm = () => true`);
+  await read(`${button('Rollback applied replacement')}.click()`);
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && await readFile(join(workspace, 'created.ts'), 'utf8').then(() => true, () => false)) await delay(100);
+  await assert.rejects(readFile(join(workspace, 'created.ts')), { code: 'ENOENT' });
+  console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, nativeCreate: true, reviewAndApply: true, confirmedRollback: true }));
 } finally {
   page?.close(); await browser?.close(); app?.dispose();
   if (server) { if ('closeAllConnections' in server) server.closeAllConnections(); const local = server; await new Promise<void>((ok, fail) => local.close(error => error ? fail(error) : ok())); }
