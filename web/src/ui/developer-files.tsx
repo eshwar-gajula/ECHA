@@ -182,6 +182,7 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
   }, onSuccess: () => { void evidence.refetch(); } });
   useEffect(() => () => { validationController.current?.abort(); }, []);
   const testController = useRef<AbortController | null>(null);
+  const testResultsSection = useRef<HTMLElement>(null);
   const [testScope, setTestScope] = useState<'all' | 'selected'>('all');
   const [testPaths, setTestPaths] = useState('');
   const parsedTestPaths = parseSelectedTestPaths(testPaths);
@@ -420,7 +421,7 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
         setSelectedPath(path); setEditorMode('edit');
         if (line) setRevealLocation(previous => nextEditorLocation(previous, path, line, column ?? 1));
       }} />}
-    {workspaceCanBeRead && <section className="developer-validation" aria-label="Isolated Node tests">
+    {workspaceCanBeRead && <section ref={testResultsSection} tabIndex={-1} className="developer-validation" aria-label="Isolated Node tests">
       <div><strong>Isolated Node tests</strong><p>Runs saved JavaScript and TypeScript tests in a local container without network access or host mounts. Self-contained TSX modules can use an explicit classic JSX factory and relative imports. Project scripts and dependencies are not installed. Requires the pinned runner image and Docker.</p></div>
       <form onSubmit={event => {
         event.preventDefault();
@@ -435,7 +436,7 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
             <label htmlFor="isolated-test-paths">Workspace-relative test paths</label>
             <textarea id="isolated-test-paths" value={testPaths} onChange={event => setTestPaths(event.target.value)}
               rows={4} maxLength={4096} aria-describedby="isolated-test-path-help" aria-invalid={Boolean(testPaths && parsedTestPaths.error)} />
-            <p id="isolated-test-path-help">Enter up to 16 exact .test or .spec file paths, one per line. Selected runs cannot establish full-suite coverage.</p>
+            <p id="isolated-test-path-help">Enter up to 16 exact .test or .spec file paths, one per line, including TSX. Selected runs cannot establish full-suite coverage.</p>
             {testPaths && parsedTestPaths.error && <p role="alert">{parsedTestPaths.error}</p>}
           </div>}
         </fieldset>
@@ -629,6 +630,15 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
           {selectedPath && fileQuery.isError && <div ref={fileErrorElement} tabIndex={-1} className="developer-file-state" role="alert"><p>{safeErrorMessage(fileQuery.error)}</p>
             <button type="button" onClick={() => void fileQuery.refetch()}>Retry opening file</button></div>}
           {file && <>
+            {parseSelectedTestPaths(file.path).paths[0] === file.path && <section className="developer-workspace-context" aria-label="Run saved test file">
+              <button type="button" disabled={isolatedTests.isPending || !environments.data?.environments.some(item => item.id === 'container' && item.available)}
+                onClick={() => {
+                  setTestScope('selected'); setTestPaths(file.path);
+                  isolatedTests.mutate({ paths: [file.path], scopeKey: testScopeKey });
+                  testResultsSection.current?.focus();
+                }}>Run this saved test</button>
+              <p>Runs the saved workspace version in the isolated container. Results appear under Isolated Node tests.</p>
+            </section>}
             {/\.html?$/iu.test(file.path) && <section className="developer-html-preview" aria-label="Local HTML preview">
               <h4>Local HTML preview</h4>
               <p>Runs the saved file in an isolated frame. Network requests and forms are blocked. The frame can navigate itself. Avoid entering sensitive information.</p>

@@ -274,7 +274,7 @@ export function parseSelectedTestPaths(value: string): { paths: string[]; error:
   if (paths.length > 16) return { paths: [], error: 'Select up to 16 test files.' };
   if (new Set(paths).size !== paths.length) return { paths: [], error: 'Remove duplicate test file paths.' };
   if (paths.some(path => path.length > 240 || !/^[a-zA-Z0-9_. /-]+$/u.test(path) ||
-      path.split('/').some(part => !part || part === '.' || part === '..') || !/\.(test|spec)\.(js|mjs|cjs|ts|mts|cts)$/iu.test(path))) {
+      path.split('/').some(part => !part || part === '.' || part === '..') || !/\.(test|spec)\.(js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(path))) {
     return { paths: [], error: 'Use exact relative .test or .spec file paths without empty, dot, or parent segments.' };
   }
   return { paths, error: null };

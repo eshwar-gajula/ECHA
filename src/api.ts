@@ -4800,6 +4800,11 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const projectId = c.req.param('projectId'); const taskId = c.req.param('taskId');
     if (!store.getTask(projectId, taskId)) return c.json({ error: 'TASK_NOT_FOUND' }, 404);
     if (getProjectPermissions(store.db, projectId)?.terminal === 'disabled') return c.json({ error: 'PROJECT_PERMISSION_DENIED' }, 403);
+    const permissionRevision = getProjectPermissions(store.db, projectId)?.revision;
+    const authorizeDispatch = () => {
+      assertProjectCapability(store.db, projectId, 'terminal');
+      if (getProjectPermissions(store.db, projectId)?.revision !== permissionRevision) throw new Error('PROJECT_PERMISSION_DENIED');
+    };
     const query = new URL(c.req.url).searchParams;
     if (await hasWorkspaceRequestBody(c)) return c.json({ error: 'INVALID_WORKSPACE_REQUEST' }, 400);
     let paths: string[] | undefined;
@@ -4813,8 +4818,8 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       try {
         selectExecutionEnvironment(executionEnvironments({ workspace: true, native: true, container: await isolatedContainerAvailable(c.req.raw.signal),
           browser: harness?.browserAvailable === true, remote: false }), 'node-tests', 'container');
-        const result = await runIsolatedWorkspaceTests(identity, capability, addon, c.req.raw.signal, paths);
-        if (getProjectPermissions(store.db, projectId)?.terminal === 'disabled') return c.json({ error: 'PROJECT_PERMISSION_DENIED' }, 403);
+        const result = await runIsolatedWorkspaceTests(identity, capability, addon, c.req.raw.signal, paths, authorizeDispatch);
+        authorizeDispatch();
         if (!Value.Check(workspaceTestResponseSchema, result)) return c.json({ error: 'WORKSPACE_EXECUTION_CONTRACT_INVALID' }, 502);
         store.recordWorkspaceEvidence(projectId, testEvidence(taskId, result));
         c.header('cache-control', 'private, no-store');
@@ -4822,6 +4827,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       } finally { capability.close?.(); }
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
+      if (code === 'PROJECT_PERMISSION_DENIED') return c.json({ error: code }, 403);
       if (code === 'WORKSPACE_TESTS_CHANGED') return c.json({ error: code }, 409);
       if (code === 'ISOLATED_TESTS_NOT_FOUND') return c.json({ error: code }, 409);
       if (error instanceof IsolatedRunnerCleanupError) {
