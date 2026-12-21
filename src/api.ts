@@ -3315,7 +3315,11 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const { projectId, conversationId } = c.req.param();
     try {
       const conversation = store.setConversationArchived(projectId, conversationId, true);
-      if (conversation) { conversationRequests.cancel(projectId, conversationId); citationReceipts.removeScope(projectId, conversationId); }
+      if (conversation) {
+        conversationRequests.cancel(projectId, conversationId);
+        citationReceipts.removeScope(projectId, conversationId);
+        chatJournal.abortRemovedRuns();
+      }
       return conversation ? c.json(conversation) : c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404);
     } catch (error) {
       if (error instanceof Error && ['CONVERSATION_DELETED', 'TEMPORARY_CONVERSATION_READONLY'].includes(error.message)) return c.json({ error: error.message }, 409);

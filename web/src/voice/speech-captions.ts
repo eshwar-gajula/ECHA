@@ -13,6 +13,34 @@ export function reviewedSpeechCaptions(drafts: SpeechCaptionDraft[], duration: n
   return speechCaptions(drafts.map(draft => ({ text: draft.text, timestamp: [Number(draft.start), Number(draft.end)] })), duration);
 }
 
+export const MAX_CAPTION_IMPORT_BYTES = 256 * 1024;
+
+/** Read plain WebVTT cues. Reject unsupported settings and markup instead of changing their meaning. */
+export function parseSpeechWebVtt(input: string, duration: number): SpeechCaption[] | null {
+  if (typeof input !== 'string' || new TextEncoder().encode(input).byteLength > MAX_CAPTION_IMPORT_BYTES) return null;
+  const normalized = input.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
+  const blocks = normalized.trimEnd().split(/\n[ \t]*\n/gu);
+  if (blocks.shift() !== 'WEBVTT' || !blocks.length || blocks.length > 256) return null;
+  const time = (value: string): number | null => {
+    const match = /^(?:(\d{2,3}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/u.exec(value);
+    if (!match) return null;
+    return Number(match[1] ?? 0) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4]) / 1000;
+  };
+  const cues: SpeechCaption[] = [];
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    if (!lines[0]?.includes('-->')) lines.shift(); // Optional cue identifier.
+    const timing = /^(\S+) --> (\S+)$/u.exec(lines.shift() ?? '');
+    if (!timing || !lines.length) return null;
+    const start = time(timing[1]!), end = time(timing[2]!);
+    const raw = lines.join(' ');
+    if (start === null || end === null || /[<>]/u.test(raw) || /&(?!amp;|lt;|gt;)/u.test(raw)) return null;
+    const text = raw.replace(/&(amp|lt|gt);/gu, (_, entity: string) => ({ amp: '&', lt: '<', gt: '>' })[entity] ?? '');
+    cues.push({ text, timestamp: [start, end] });
+  }
+  return speechCaptions(cues, duration);
+}
+
 /** Reject incomplete or out-of-order model timestamps rather than invent timings. */
 export function speechCaptions(value: unknown, duration: number): SpeechCaption[] | null {
   if (!Array.isArray(value) || !value.length || value.length > 256 || !Number.isFinite(duration) || duration <= 0) return null;

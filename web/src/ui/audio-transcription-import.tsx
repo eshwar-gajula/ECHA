@@ -9,6 +9,7 @@ import { watchCapturePageVisibility } from './media-capture-session';
 import { localSpeechPlayback } from '../voice/speech-playback';
 import { speechWebVtt, type SpeechCaption } from '../voice/speech-captions';
 import { SpeechCaptionEditor } from './speech-caption-editor';
+import { audioSeekPosition, audioSeekTime } from '../voice/audio-seek';
 
 export type AudioTranscriptionImportProps = {
   scopeId: string | null;
@@ -32,6 +33,9 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   const intervalOperation = useRef<AbortController | null>(null);
   const [intervalPreview, setIntervalPreview] = useState<string | null>(null);
   const [intervalBusy, setIntervalBusy] = useState(false);
+  const [intervalDuration, setIntervalDuration] = useState<number | null>(null);
+  const [intervalPosition, setIntervalPosition] = useState('0');
+  const editingIntervalPosition = useRef(false);
   const [preview, setPreview] = useState<string | null>(null);
   const session = useRef<{ controller: AbortController; recognizer: ReturnType<typeof createLocalSpeechRecognizer> } | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -63,6 +67,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
       if (!previewOwner.current() && !session.current && !intervalOperation.current && !intervalOwner.current()) return;
       release(); setPreview(null); setFile(null); setConsent(false); setTranscript(''); setBusy(false); setError('');
       setIntervalPreview(null); setIntervalBusy(false); setCaptions(null); setCaptionRequested(false);
+      setIntervalDuration(null); setIntervalPosition('0'); editingIntervalPosition.current = false;
       setUseRange(false); setStart('0'); setDuration('60');
       if (input.current) input.current.value = '';
       setStatus('Audio and transcript cleared when the page was hidden.');
@@ -73,7 +78,15 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   function clearIntervalPreview() {
     intervalOperation.current?.abort(); intervalOperation.current = null;
     if (intervalAudio.current) { localSpeechPlayback.stopped(intervalAudio.current); intervalAudio.current.pause(); intervalAudio.current.removeAttribute('src'); intervalAudio.current.load(); }
-    intervalOwner.clear(); setIntervalPreview(null); setIntervalBusy(false);
+    intervalOwner.clear(); setIntervalPreview(null); setIntervalBusy(false); setIntervalDuration(null); setIntervalPosition('0'); editingIntervalPosition.current = false;
+  }
+  function seekInterval(time: number | null) {
+    const player = intervalAudio.current;
+    if (!player || time === null) return;
+    const target = audioSeekTime(time, player.duration);
+    if (target === null) return;
+    try { player.currentTime = target; setIntervalPosition((Math.round(target * 1000) / 1000).toString()); }
+    catch { setError('The selected audio position could not be reached.'); }
   }
   async function previewInterval() {
     if (!available || !file || !range || intervalOperation.current) return;
@@ -222,11 +235,26 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
         {!range && <p role="alert">Enter a valid start and a duration from 0.25 to 60 seconds.</p>}
         <Button variant="outline" disabled={!file || !range || intervalBusy} onClick={() => void previewInterval()}>Preview selected interval</Button>
         {intervalPreview && <><audio ref={intervalAudio} src={intervalPreview} controls preload="metadata" aria-label="Selected WAV interval preview"
+          onLoadedMetadata={event => {
+            const duration = event.currentTarget.duration;
+            if (Number.isFinite(duration) && duration > 0) setIntervalDuration(duration);
+          }} onTimeUpdate={event => {
+            if (!editingIntervalPosition.current) setIntervalPosition((Math.round(event.currentTarget.currentTime * 1000) / 1000).toString());
+          }}
           onPlay={event => localSpeechPlayback.start(event.currentTarget)} onPause={event => localSpeechPlayback.stopped(event.currentTarget)}
           onEnded={event => localSpeechPlayback.stopped(event.currentTarget)} onError={() => {
             if (intervalOwner.current() !== intervalPreview) return;
             clearIntervalPreview(); setError('This audio interval could not be played.');
           }} />
+          {intervalDuration !== null && <div className="audio-interval-seek" aria-label="Selected interval navigation">
+            <label>Position in interval (seconds) <input type="number" min="0" max={intervalDuration} step="0.001" value={intervalPosition}
+              onFocus={() => { editingIntervalPosition.current = true; }} onBlur={() => { editingIntervalPosition.current = false; }}
+              onChange={event => setIntervalPosition(event.target.value)} /></label>
+            <Button variant="outline" size="sm" disabled={audioSeekPosition(intervalPosition, intervalDuration) === null}
+              onClick={() => seekInterval(audioSeekPosition(intervalPosition, intervalDuration))}>Go to position</Button>
+            <Button variant="outline" size="sm" onClick={() => seekInterval((intervalAudio.current?.currentTime ?? 0) - 5)}>Back 5 seconds</Button>
+            <Button variant="outline" size="sm" onClick={() => seekInterval((intervalAudio.current?.currentTime ?? 0) + 5)}>Forward 5 seconds</Button>
+          </div>}
           <a className="audio-interval-download" href={intervalPreview} download="echa-audio-interval.wav">Download selected interval (WAV)</a>
         </>}
       </div>}
@@ -251,8 +279,9 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
       {captions && <><p>Captions use the original recognition and are timed from the start of the selected audio. Editing the transcript does not change caption text.</p>
         <details><summary>Review original caption text and timing</summary><pre>{speechWebVtt(captions.cues, captions.duration)}</pre></details>
         <Button variant="outline" disabled={!available} onClick={() => downloadCaptions()}>Download original captions (VTT)</Button>
-        <SpeechCaptionEditor key={JSON.stringify(captions.cues)} cues={captions.cues} duration={captions.duration}
-          onDownload={downloadCaptions} /></>}
+        {preview && <SpeechCaptionEditor key={JSON.stringify(captions.cues)} cues={captions.cues} duration={captions.duration}
+          sourceUrl={preview} sourceOffset={useRange ? (range?.startSeconds ?? 0) : 0}
+          onDownload={downloadCaptions} />}</>}
       {captionRequested && !captions && <p role="status">The model did not return valid caption timestamps.</p>}
       <Button disabled={!available || !reviewed} onClick={() => {
         if (!available || !reviewed) return;

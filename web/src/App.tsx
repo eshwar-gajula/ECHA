@@ -1,5 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react';
 import { safeModelProvenance } from './model-provenance';
+import { developerNewFileDrafts } from './ui/developer-new-file-drafts';
+import { developerFileDraftStore } from './ui/developer-file-draft-store';
 import { ComposerSendPreferences, composerShortcutHint, MessageDraftInput, readComposerSendMode, saveComposerSendMode, type ComposerSendMode } from './ui/message-draft-input';
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Code2, FolderKanban, Home, MessageSquare, PanelLeftClose, PanelLeftOpen, PanelRightOpen, Plus, FileText, FolderSync, Paperclip, Search, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react';
@@ -917,6 +919,8 @@ export function App() {
   const isPersonalView = personalViews.has(primaryView);
   const selectedWorkspaceTask = tasks.find(task => task.id === selectedWorkspaceTaskId) ??
     [...tasks].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0] ?? null;
+  const selectedWorkspaceTaskRef = useRef(selectedWorkspaceTask?.id ?? null);
+  selectedWorkspaceTaskRef.current = selectedWorkspaceTask?.id ?? null;
   const conversationMutationBusy = conversationMutation !== null;
   const feedbackMutationBusy = Object.values(messageFeedbackStates).some(state => state.status === 'saving' || state.status === 'clearing');
   const conversationControlsBusy = busy || editBusy || conversationMutationBusy || Boolean(editingMessageId) || feedbackMutationBusy;
@@ -1600,6 +1604,8 @@ export function App() {
     clearStreamingResponse();
     queryClient.clear();
     clearDrafts();
+    developerNewFileDrafts.clear();
+    developerFileDraftStore.clear();
     homeTaskDraft.clear();
     taskCreationKeys.current?.clear();
     const reviewRecoveryCleared = taskReviewRecovery.disconnect();
@@ -2933,10 +2939,11 @@ export function App() {
       : { path: input.path, originalSha256: input.originalSha256, content: input.content });
     if (!matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) return;
     const proposal = await client.patchProposal(projectId, proposalResult.id);
-    if (!matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) return;
+    if (!matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) throw new Error('PROJECT_SCOPE_CHANGED');
     setDeveloperStateProjectId(projectId);
     setDeveloperStateScopeGeneration(projectScopeGeneration);
     setPatchProposalIds(current => [...new Set([...current, proposal.id])]);
+    if (selectedWorkspaceTaskRef.current !== input.taskId) return;
     setPatchProposal(proposal);
     setNotice(`A reviewable change for ${proposal.path} is ready. Review and approve the exact contents before applying it.`);
     setError('');

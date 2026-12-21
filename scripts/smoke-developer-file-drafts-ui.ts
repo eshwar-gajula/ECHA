@@ -27,7 +27,9 @@ try {
   const identity = await captureWorkspaceDirectoryIdentity(workspace); assert.ok(identity);
   store = new Store(join(directory, 'store.db'));
   const project = store.createProject('Draft fixture'), task = store.createTask(project.id, 'Edit two files');
-  store.transitionTask(project.id, task.id, task.revision, 'running'); store.setTaskWorkspaceIdentity(project.id, task.id, identity);
+  const other = store.createTask(project.id, 'Another task');
+  assert.ok(store.claimTaskRunLease(project.id, task.id)); store.setTaskWorkspaceIdentity(project.id, task.id, identity);
+  assert.ok(store.claimTaskRunLease(project.id, other.id)); store.setTaskWorkspaceIdentity(project.id, other.id, identity);
   const registry = new ModelRegistry([]), token = randomBytes(32).toString('hex');
   app = createApi(store, token, registry, resolve('web/dist'), new Harness(store, registry, workspace, undefined, undefined, addon));
   server = serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch });
@@ -62,19 +64,24 @@ try {
   await click('.unlock-card button');
   await until(`Array.from(document.querySelector('#project-context-select')?.options??[]).some(o=>o.value===${JSON.stringify(project.id)})`, 'project');
   await read(`(() => {const e=document.querySelector('#project-context-select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,${JSON.stringify(project.id)});e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-  await click('#workspace-developer'); await click(`[data-task-id="${task.id}"]`);
+  await click('#workspace-developer'); await click(`button.developer-task-button[data-task-id="${task.id}"]`);
   await click('[aria-label="Open file first.txt"]'); await edit('first.txt', ' edited');
   await click('[aria-label="Open file second.txt"]'); await edit('second.txt', ' edited');
   await until("document.querySelectorAll('[aria-label=\"Unsaved file drafts\"] button').length===2", 'two drafts');
+  await click(`button.developer-task-button[data-task-id="${other.id}"]`);
+  await until("!document.querySelector('[aria-label=\"Unsaved file drafts\"]')", 'other task has no drafts');
+  await click(`button.developer-task-button[data-task-id="${task.id}"]`);
+  await until("document.querySelectorAll('[aria-label=\"Unsaved file drafts\"] button').length===2", 'drafts restored after task switch');
   await click('[aria-label="Open draft first.txt"]');
   await until("document.querySelector('[data-file-path=\"first.txt\"]') && document.querySelector('.developer-file-footer')?.textContent.includes('Unsaved local draft')", 'restored first draft');
   assert.equal(await readFile(join(workspace, 'first.txt'), 'utf8'), 'first saved');
   assert.equal(await readFile(join(workspace, 'second.txt'), 'utf8'), 'second saved');
   await click('.developer-file-editor-actions button:first-child');
+  await click('[aria-label="Discard file draft"] button');
   await until("document.querySelectorAll('[aria-label=\"Unsaved file drafts\"] button').length===1", 'discard first only');
   assert.equal(await read("!!document.querySelector('[aria-label=\"Open draft second.txt\"]')"), true);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, nativeWorkspace: true,
-    realGatewaySQLite: true, multipleDrafts: true, restoreDraft: true, discardScoped: true, savedFilesUnchanged: true }));
+    realGatewaySQLite: true, multipleDrafts: true, taskSwitchRetention: true, restoreDraft: true, discardScoped: true, savedFilesUnchanged: true }));
 } catch (error) { failure = error; }
 finally {
   const errors: unknown[] = [];

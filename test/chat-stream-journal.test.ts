@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
 import { createApi } from '../src/api.js';
 import { ChatStreamJournal } from '../src/chat-stream-journal.js';
 import type { ModelRegistry } from '../src/models.js';
@@ -280,4 +285,118 @@ test('buffer pressure retains idempotency tombstones while freeing completed rep
     assert.equal(journal.open('scope', first, original).owner, false);
     assert.match(await new Response(journal.subscribe('scope', first, 0)).text(), /expired/u);
   } finally { journal.dispose(); store.close(); }
+});
+
+test('archiving removes replay data even if the conversation is restored before reconciliation', async () => {
+  const store = new Store(':memory:');
+  const journal = new ChatStreamJournal(store.db);
+  try {
+    const project = store.createProject('Archive privacy'), chat = store.createConversation(project.id, 'Private');
+    const other = store.createConversation(project.id, 'Unrelated');
+    const scope = JSON.stringify([project.id, chat.id, 'local-only']);
+    const cloud = JSON.stringify([project.id, chat.id, 'cloud-assisted']);
+    const outside = JSON.stringify([project.id, other.id, 'local-only']);
+    const completed = randomUUID(), active = randomUUID(), unrelated = randomUUID();
+    journal.open(scope, completed, {});
+    await journal.record(scope, completed, Promise.resolve(new Response(frame('Private replay') + 'data: [DONE]\n\n')));
+    const activeRun = journal.open(cloud, active, {}), otherRun = journal.open(outside, unrelated, {});
+    store.setConversationArchived(project.id, chat.id, true);
+    store.setConversationArchived(project.id, chat.id, false);
+    assert.equal(journal.completedFrames(scope, completed), undefined);
+    assert.equal(journal.subscribe(scope, completed, 0), undefined);
+    assert.equal(Number(store.db.prepare('SELECT count(*) AS n FROM chat_stream_frames WHERE scope=?').get(scope)?.n), 0);
+    journal.abortRemovedRuns();
+    assert.equal(activeRun.signal?.aborted, true);
+    assert.equal(otherRun.signal?.aborted, false);
+    assert.equal(journal.open(outside, unrelated, {}).owner, false);
+  } finally { journal.dispose(); store.close(); }
+});
+
+test('independent journals preserve live owners, propagate cancellation and recover expired leases', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-journal-owners-'));
+  const path = join(dir, 'store.db');
+  const first = new Store(path), second = new Store(path);
+  let now = 1000;
+  const a = new ChatStreamJournal(first.db, () => now);
+  const b = new ChatStreamJournal(second.db, () => now);
+  let c: ChatStreamJournal | undefined;
+  try {
+    const id = randomUUID(), other = randomUUID();
+    const owned = a.open('scope', id, {});
+    assert.equal(b.open('scope', id, {}).owner, false);
+    const separate = b.open('scope', other, {});
+    b.dispose();
+    assert.equal(owned.signal?.aborted, false);
+    assert.equal(separate.signal?.aborted, true);
+    assert.equal(a.open('scope', id, {}).owner, false);
+    c = new ChatStreamJournal(second.db, () => now);
+    assert.equal(c.open('scope', id, {}).owner, false);
+    assert.equal(c.cancel('scope', id), true);
+    a.abortRemovedRuns();
+    assert.equal(owned.signal?.aborted, true);
+    const expired = randomUUID();
+    const stale = a.open('scope', expired, {});
+    now += 91_000;
+    const d = new ChatStreamJournal(second.db, () => now);
+    try {
+      assert.match(await new Response(d.subscribe('scope', expired, 0)).text(), /failed/u);
+      a.abortRemovedRuns();
+      assert.equal(stale.signal?.aborted, true);
+    } finally { d.dispose(); }
+  } finally { a.dispose(); b.dispose(); c?.dispose(); first.close(); second.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('concurrent workers acquire a single run and do not collide on a saved turn', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-journal-race-'));
+  const path = join(dir, 'store.db');
+  const store = new Store(path);
+  const init = new ChatStreamJournal(store.db); init.dispose();
+  const barrier = new Int32Array(new SharedArrayBuffer(4));
+  const id = randomUUID(), message = randomUUID();
+  const modulePath = fileURLToPath(new URL('../src/chat-stream-journal.ts', import.meta.url));
+  const source = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    (async () => {
+      const { DatabaseSync } = require('node:sqlite');
+      require('tsx/cjs');
+      const { ChatStreamJournal } = require(workerData.modulePath);
+      const db = new DatabaseSync(workerData.path); db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
+      const journal = new ChatStreamJournal(db);
+      parentPort.postMessage({ ready: true });
+      Atomics.wait(new Int32Array(workerData.barrier), 0, 0);
+      try { const result = journal.open('scope', workerData.id, {}, workerData.message); parentPort.postMessage({ owner: result.owner }); }
+      catch (error) { parentPort.postMessage({ error: error.message }); }
+      parentPort.on('message', () => { journal.dispose(); db.close(); parentPort.close(); });
+    })().catch(error => { parentPort.postMessage({ fatal: error.message }); });`;
+  const workers: Worker[] = [];
+  try {
+    const ready: Promise<void>[] = [], results: Promise<{ owner?: boolean; error?: string }>[] = [];
+    for (let n = 0; n < 2; n++) {
+      const worker = new Worker(source, { eval: true, execArgv: [], workerData: {
+        path, modulePath, id, message, barrier: barrier.buffer
+      } });
+      workers.push(worker);
+      let signalReady!: () => void, signalResult!: (value: { owner?: boolean; error?: string }) => void;
+      let rejectReady!: (error: Error) => void, rejectResult!: (error: Error) => void;
+      ready.push(new Promise((resolve, reject) => { signalReady = resolve; rejectReady = reject; }));
+      results.push(new Promise((resolve, reject) => { signalResult = resolve; rejectResult = reject; }));
+      worker.on('message', (value: { ready?: boolean; owner?: boolean; error?: string; fatal?: string }) => {
+        if (value.fatal) { const error = new Error(value.fatal); rejectReady(error); rejectResult(error); }
+        else if (value.ready) signalReady();
+        else signalResult(value);
+      });
+      worker.on('error', error => { rejectReady(error); rejectResult(error); });
+    }
+    await Promise.all(ready);
+    Atomics.store(barrier, 0, 1); Atomics.notify(barrier, 0);
+    const acquired = await Promise.all(results);
+    assert.deepEqual(acquired.map(result => result.owner).sort(), [false, true]);
+    assert.equal(Number(store.db.prepare('SELECT count(*) AS n FROM chat_stream_runs').get()?.n), 1);
+    const observer = new ChatStreamJournal(store.db);
+    try { assert.throws(() => observer.open('scope', randomUUID(), {}, message), /CHAT_RUN_CONFLICT/u); }
+    finally { observer.dispose(); }
+  } finally {
+    for (const worker of workers) await worker.terminate();
+    store.close(); rmSync(dir, { recursive: true, force: true });
+  }
 });

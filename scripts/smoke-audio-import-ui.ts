@@ -20,6 +20,9 @@ let browser: Awaited<ReturnType<typeof launchIsolatedBrowser>> | undefined, page
 let failure: unknown;
 try {
   const source = join(directory, 'synthetic.wav'), invalid = join(directory, 'invalid.wav');
+  const captionsImport = join(directory, 'edited.vtt'), invalidCaptions = join(directory, 'invalid.vtt');
+  await writeFile(captionsImport, 'WEBVTT\n\n1\n00:00:00.100 --> 00:00:00.400\nImported caption\n');
+  await writeFile(invalidCaptions, 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nToo long\n');
   const rate = 16_000, frames = rate, wav = Buffer.alloc(44 + frames * 2);
   wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
   wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
@@ -113,6 +116,15 @@ try {
   await button('Preview selected interval');
   await until('document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]")?.readyState >= 1', 'interval preview metadata');
   assert.equal(await read('document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]").duration'), .5);
+  await read(`(() => {const position=document.querySelector('.audio-interval-seek input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(position,'0.25');
+    position.dispatchEvent(new Event('input',{bubbles:true}));position.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await button('Go to position');
+  await until('Math.abs(document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]").currentTime - .25) < .02', 'precise seek');
+  await button('Back 5 seconds');
+  await until('document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]").currentTime < .02', 'clamped backward seek');
+  await button('Forward 5 seconds');
+  await until('Math.abs(document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]").currentTime - .5) < .02', 'clamped forward seek');
   assert.equal(await read('window.__audioFixture.calls'), 0, 'Preview does not start transcription');
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.equal(downloadedName, '', 'Preview does not download automatically');
@@ -130,6 +142,7 @@ try {
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await until('!document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]")', 'stale interval removed');
   assert.equal(await read('!!document.querySelector(".audio-interval-download")'), false, 'Changing range removes old download');
+  assert.equal(await read('!!document.querySelector(".audio-interval-seek")'), false, 'Changing range removes navigation');
   await read(`(() => {const e=document.querySelector('.audio-import-range input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.25');
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
@@ -159,6 +172,13 @@ try {
   for (let i = 0; i < 200 && !(await stat(captionsPath).catch(() => null)); i++) await delay(100);
   assert.equal(await readFile(captionsPath, 'utf8'), 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:00.500\nReview the audio\n');
   await read("document.querySelector('.speech-caption-editor summary').click()");
+  await until("document.querySelector('.speech-caption-editor audio')?.readyState >= 1", 'caption source metadata');
+  // Synthetic WAV playback is muted so the smoke never emits audible sound.
+  await read("document.querySelector('.speech-caption-editor audio').muted=true");
+  await button('Play caption 1');
+  await until("document.querySelector('.speech-caption-editor [role=status]')?.textContent.includes('Caption playback finished')", 'caption audition ends');
+  assert.equal(await read("document.querySelector('.speech-caption-editor audio').paused"), true);
+  assert.ok(await read("document.querySelector('.speech-caption-editor audio').currentTime >= 0.75 && document.querySelector('.speech-caption-editor audio').currentTime < 0.9"), 'Audition uses selected source offset and cue end');
   await read(`(() => {const text=document.querySelector('.speech-caption-cues textarea');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(text,'Corrected caption');
     text.dispatchEvent(new Event('input',{bubbles:true}));text.dispatchEvent(new Event('change',{bubbles:true}));
@@ -177,6 +197,24 @@ try {
   const editedPath = join(downloads, downloadedName);
   for (let i = 0; i < 200 && !(await stat(editedPath).catch(() => null)); i++) await delay(100);
   assert.equal(await readFile(editedPath, 'utf8'), 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:00.400\nCorrected caption\n');
+  await rm(editedPath);
+  async function setCaptionFile(path: string) {
+    const doc = await client.send('DOM.getDocument', {}, session);
+    const input = await client.send('DOM.querySelector', { nodeId: (doc.root as { nodeId: number }).nodeId, selector: '.speech-caption-editor input[type=file]' }, session);
+    assert.ok(input.nodeId); await client.send('DOM.setFileInputFiles', { nodeId: input.nodeId, files: [path] }, session);
+  }
+  await setCaptionFile(invalidCaptions);
+  await until("document.querySelector('.speech-caption-editor [role=alert]')?.textContent.includes('Choose a plain WebVTT')", 'invalid caption import');
+  assert.equal(await read("document.querySelector('.speech-caption-cues textarea').value"), 'Corrected caption', 'Invalid import preserves edits');
+  await setCaptionFile(captionsImport);
+  await until("document.querySelector('.speech-caption-cues textarea')?.value === 'Imported caption'", 'caption import');
+  downloadedName = ''; await button('Download edited captions (VTT)');
+  for (let i = 0; i < 200 && !downloadedName; i++) await delay(100);
+  const importedPath = join(downloads, downloadedName);
+  assert.equal(downloadedName, 'echa-edited-captions.vtt');
+  const expectedImported = 'WEBVTT\n\n1\n00:00:00.100 --> 00:00:00.400\nImported caption\n';
+  for (let i = 0; i < 200 && (await stat(importedPath).catch(() => null))?.size !== Buffer.byteLength(expectedImported); i++) await delay(100);
+  assert.equal(await readFile(importedPath, 'utf8'), expectedImported);
   unsubscribe();
   assert.equal(await read('document.querySelector("#message-draft").value'), '', 'Export does not add or send the transcript');
   await button('Add transcript to draft');
@@ -195,7 +233,7 @@ try {
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.deepEqual(mutations, []);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
-    deterministicTranscription: true, intervalPreview: true, explicitIntervalDownload: true, reviewedTextDownload: true, webvttDownload: true, editedCaptions: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
+    deterministicTranscription: true, intervalPreview: true, intervalSeeking: true, captionAudition: true, explicitIntervalDownload: true, reviewedTextDownload: true, webvttDownload: true, editedCaptions: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
     scopeCleanup: true, audioUploads: 0, limitation: 'Real speech recognition and physical microphones were not tested.' }));
 } catch (error) { failure = error; }
 finally {

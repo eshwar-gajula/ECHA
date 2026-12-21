@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { developerNewFileDrafts, MAX_NEW_FILE_DRAFTS, newFileDraftScope, newFileDraftValid } from './developer-new-file-drafts';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { createApi, TaskState, WorkspaceReviewAcknowledgment } from '../api';
 import { ApiError, parseSelectedTestPaths } from '../api';
@@ -7,7 +8,8 @@ import { WorkspaceLintPanel } from './workspace-lint-panel';
 import { WorkspaceEvidenceSelection } from './workspace-evidence-selection';
 import { mayRestoreWorkspaceFocus, workspaceFileFocusReady, type WorkspaceFileFocus } from './workspace-file-focus';
 import { nextEditorLocation, type EditorLocation } from './editor-location';
-import { discardConfirmedDeveloperFileDraft, MAX_DEVELOPER_FILE_DRAFTS, removeDeveloperFileDraft, updateDeveloperFileDraft, type DeveloperFileDrafts } from './developer-file-drafts';
+import { MAX_DEVELOPER_FILE_DRAFTS } from './developer-file-drafts';
+import { developerFileDraftKey, developerFileDraftStore } from './developer-file-draft-store';
 
 const MonacoEditorView = lazy(() => import('./monaco-editor-view').then(module => ({ default: module.MonacoEditorView })));
 const MonacoDiffView = lazy(() => import('./monaco-editor-view').then(module => ({ default: module.MonacoDiffView })));
@@ -69,20 +71,18 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
   const directoryErrorElement = useRef<HTMLDivElement>(null);
   const [submittedSearch, setSubmittedSearch] = useState('');
   const [searchDraft, setSearchDraft] = useState('');
-  const [drafts, setDrafts] = useState<DeveloperFileDrafts>({});
-  const [patchBusy, setPatchBusy] = useState(false);
+  const drafts = React.useSyncExternalStore(developerFileDraftStore.subscribe, developerFileDraftStore.snapshot, developerFileDraftStore.snapshot);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [patchError, setPatchError] = useState('');
   const [patchStatus, setPatchStatus] = useState('');
-  const [newFileOpen, setNewFileOpen] = useState(false);
-  const [newFileName, setNewFileName] = useState('');
-  const [newFileContent, setNewFileContent] = useState('');
-  const [newFileBusy, setNewFileBusy] = useState(false);
-  const [newFileError, setNewFileError] = useState('');
+  const newFileKey = taskId ? newFileDraftScope(projectId, taskId) : '';
+  const newFileDrafts = React.useSyncExternalStore(developerNewFileDrafts.subscribe, developerNewFileDrafts.snapshot, developerNewFileDrafts.snapshot);
+  const newFileDraft = newFileDrafts[newFileKey];
+  const newFileLimitReached = Object.keys(newFileDrafts).length >= MAX_NEW_FILE_DRAFTS;
+  const newFileIsOpen = !!newFileDraft;
   const newFileInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    setNewFileOpen(false); setNewFileName(''); setNewFileContent(''); setNewFileError('');
-  }, [projectId, taskId, projectScopeGeneration]);
-  useEffect(() => { if (newFileOpen) newFileInput.current?.focus(); }, [newFileOpen]);
+  useEffect(() => { if (newFileIsOpen) newFileInput.current?.focus(); }, [newFileKey, newFileIsOpen]);
   const [draftConfirm, setDraftConfirm] = useState<{ action: 'discard' | 'reload'; key: string; text: string } | null>(null);
   const draftConfirmRef = useRef<typeof draftConfirm>(null);
   const cancelDraftConfirm = useRef<HTMLButtonElement>(null);
@@ -206,8 +206,10 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
     enabled: Boolean(workspaceCanBeRead && selectedPath && editorMode === 'git'),
     staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false
   });
-  const fileKey = useMemo(() => [projectId, taskId ?? '', projectScopeGeneration, selectedPath ?? ''].join('\u0000'),
-    [projectId, taskId, projectScopeGeneration, selectedPath]);
+  const fileKey = useMemo(() => developerFileDraftKey(projectId, taskId ?? '', selectedPath ?? ''), [projectId, taskId, selectedPath]);
+  const currentFileKey = useRef(fileKey);
+  currentFileKey.current = fileKey;
+  const patchBusy = developerFileDraftStore.isSubmitting(fileKey);
 
   const file = fileQuery.data;
   useLayoutEffect(() => {
@@ -277,37 +279,41 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
     if (!selectedPath || !taskId) return;
     const result = await fileQuery.refetch();
     if (result.isSuccess && confirmed && draftConfirmRef.current === confirmed) {
-      setDrafts(current => discardConfirmedDeveloperFileDraft(current, confirmed.key, confirmed.text));
+      developerFileDraftStore.discard(confirmed.key, confirmed.text);
       closeDraftConfirm();
     }
   }
 
   async function createPatch() {
     if (!file || !currentDraft || !taskId || taskState !== 'running' || !changed || staleDraft || draftTooLarge || patchBusy) return;
-    setPatchBusy(true);
+    const submitted = developerFileDraftStore.begin(fileKey);
+    if (!submitted) return;
     setPatchError(''); setPatchStatus('');
     try {
-      await onCreatePatch({ projectId, taskId, path: file.path, originalSha256: currentDraft.originalSha256, content: currentDraft.text });
-      setDrafts(previous => previous[fileKey]?.text === currentDraft.text ? removeDeveloperFileDraft(previous, fileKey) : previous);
-      setPatchStatus('Change submitted for review. The saved workspace file remains unchanged until approval and application.');
-    } catch (error) { setPatchError(safeErrorMessage(error)); }
-    finally { setPatchBusy(false); }
+      await onCreatePatch({ projectId, taskId, path: file.path, originalSha256: submitted.originalSha256, content: submitted.text });
+      developerFileDraftStore.finish(fileKey, submitted, true);
+      if (mounted.current && currentFileKey.current === fileKey) setPatchStatus('Change submitted for review. The saved workspace file remains unchanged until approval and application.');
+    } catch (error) {
+      developerFileDraftStore.finish(fileKey, submitted, false);
+      if (mounted.current && currentFileKey.current === fileKey) setPatchError(safeErrorMessage(error));
+    }
   }
 
   async function submitNewFile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!taskId || taskState !== 'running' || newFileBusy) return;
-    const name = newFileName.trim();
-    if (!name || name === '.' || name === '..' || /[\\/:\x00-\x1f\x7f]/u.test(name) || new TextEncoder().encode(newFileContent).byteLength > 65_536) {
-      setNewFileError('Enter a file name without separators and keep the content under 64 KiB.'); return;
+    if (!taskId || taskState !== 'running' || !newFileDraft || newFileDraft.submitting) return;
+    if (!newFileDraftValid(newFileDraft)) {
+      developerNewFileDrafts.edit(newFileKey, { error: 'Enter a file name without separators and keep the content under 64 KiB.' }); return;
     }
-    setNewFileBusy(true); setNewFileError(''); setPatchStatus('');
+    const submitted = developerNewFileDrafts.begin(newFileKey);
+    if (!submitted) return;
+    setPatchStatus('');
     try {
-      await onCreatePatch({ projectId, taskId, path: directory ? `${directory}/${name}` : name, create: true, content: newFileContent });
-      setNewFileOpen(false); setNewFileName(''); setNewFileContent('');
+      const name = submitted.name.trim();
+      await onCreatePatch({ projectId, taskId, path: submitted.directory ? `${submitted.directory}/${name}` : name, create: true, content: submitted.content });
+      developerNewFileDrafts.finish(newFileKey, submitted);
       setPatchStatus('New file submitted for review. The file will be created after approval and application.');
-    } catch (error) { setNewFileError(safeErrorMessage(error)); }
-    finally { setNewFileBusy(false); }
+    } catch (error) { developerNewFileDrafts.finish(newFileKey, submitted, safeErrorMessage(error)); }
   }
 
   return <section className="developer-files-panel" aria-labelledby="developer-files-title">
@@ -486,10 +492,10 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
     </section>}
     {workspaceCanBeRead && <WorkspaceGitPanel client={client} projectId={projectId} taskId={taskId}
       taskState={taskState} scopeGeneration={projectScopeGeneration} />}
-    {draftCount > 0 && <section className="developer-workspace-context" aria-label="Unsaved file drafts">
-      <strong>Unsaved file drafts ({draftCount})</strong>
-      <p>Drafts stay in this open Developer workspace. Submit each change for review or discard it before leaving.</p>
-      <ul>{Object.values(drafts).map(item => <li key={item.key}><button type="button" aria-label={`Open draft ${item.path}`}
+    {taskId && Object.values(drafts).some(item => item.key === developerFileDraftKey(projectId, taskId, item.path)) && <section className="developer-workspace-context" aria-label="Unsaved file drafts">
+      <strong>Unsaved file drafts</strong>
+      <p>Drafts stay in this unlocked session. Submit each change for review or discard it when finished.</p>
+      <ul>{Object.values(drafts).filter(item => item.key === developerFileDraftKey(projectId, taskId, item.path)).map(item => <li key={item.key}><button type="button" aria-label={`Open draft ${item.path}`}
         onClick={() => { setSelectedPath(item.path); setEditorMode('edit'); setPatchError(''); setRevealLocation(null); }}>
         {item.path}</button></li>)}</ul>
     </section>}
@@ -523,18 +529,19 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
           </section>}
 
           <div className="developer-file-list-heading"><h3>Files</h3>
-            {taskState === 'running' && <button type="button" disabled={newFileBusy || newFileOpen} onClick={() => setNewFileOpen(true)}>New file</button>}
+            {taskState === 'running' && <button type="button" disabled={!!newFileDraft || newFileLimitReached} onClick={() => developerNewFileDrafts.open(newFileKey, directory)}>New file</button>}
             <button type="button" onClick={() => void directoryQuery.refetch()} disabled={directoryQuery.isFetching} aria-busy={directoryQuery.isFetching}>
               {directoryQuery.isFetching ? 'Refreshing…' : 'Refresh'}</button></div>
-          {newFileOpen && <form className="developer-workspace-context" onSubmit={event => void submitNewFile(event)} aria-label="Propose a new file">
-            <strong>Propose a new file</strong><p>Directory · {directory || 'Workspace'}. The directory must already exist.</p>
-            <label htmlFor="new-workspace-file">File name</label><input ref={newFileInput} id="new-workspace-file" value={newFileName} maxLength={255} disabled={newFileBusy}
-              onChange={event => setNewFileName(event.target.value)} placeholder="example.ts" required />
-            <label htmlFor="new-workspace-content">File contents</label><textarea id="new-workspace-content" value={newFileContent} disabled={newFileBusy}
-              onChange={event => setNewFileContent(event.target.value)} rows={8} />
-            {newFileError && <p role="alert">{newFileError}</p>}
-            <button type="submit" disabled={newFileBusy || !newFileName.trim()}>{newFileBusy ? 'Submitting…' : 'Submit for review'}</button>
-            <button type="button" disabled={newFileBusy} onClick={() => { setNewFileOpen(false); setNewFileName(''); setNewFileContent(''); setNewFileError(''); }}>Discard new file draft</button>
+          {newFileLimitReached && !newFileDraft && <p role="status">The new-file draft limit is reached. Return to a task with a draft and submit or discard it.</p>}
+          {newFileDraft && <form className="developer-workspace-context" onSubmit={event => void submitNewFile(event)} aria-label="Propose a new file">
+            <strong>Propose a new file</strong><p>Target directory · {newFileDraft.directory || 'Workspace'}. The directory must already exist. This draft stays in its original directory.</p>
+            <label htmlFor="new-workspace-file">File name</label><input ref={newFileInput} id="new-workspace-file" value={newFileDraft.name} maxLength={255} disabled={newFileDraft.submitting}
+              onChange={event => developerNewFileDrafts.edit(newFileKey, { name: event.target.value })} placeholder="example.ts" required />
+            <label htmlFor="new-workspace-content">File contents</label><textarea id="new-workspace-content" value={newFileDraft.content} disabled={newFileDraft.submitting}
+              onChange={event => developerNewFileDrafts.edit(newFileKey, { content: event.target.value })} rows={8} />
+            {newFileDraft.error && <p role="alert">{newFileDraft.error}</p>}
+            <button type="submit" disabled={newFileDraft.submitting || !newFileDraft.name.trim() || taskState !== 'running'}>{newFileDraft.submitting ? 'Submitting…' : 'Submit for review'}</button>
+            <button type="button" disabled={newFileDraft.submitting} onClick={() => developerNewFileDrafts.discard(newFileKey)}>Discard new file draft</button>
           </form>}
           <nav className="developer-file-breadcrumbs" aria-label="Current directory">
             <button type="button" aria-current={directory === '' ? 'location' : undefined} onClick={event => navigateDirectory('', event.currentTarget, directory.split('/')[0])}>Workspace</button>
@@ -611,9 +618,8 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
                   : editorMode === 'diff' && currentDraft
                   ? <MonacoDiffView path={file.path} original={currentDraft.originalText} modified={currentDraft.text} />
                   : <MonacoEditorView path={file.path} value={editorValue} revealLocation={revealLocation?.path === file.path ? revealLocation : null} readOnly={taskState !== 'running' || draftLimitReached} onChange={text => {
-                    setDrafts(previous => updateDeveloperFileDraft(previous, previous[fileKey] ? { ...previous[fileKey]!, text } : {
-                      key: fileKey, path: file.path, text, originalText: file.text, originalSha256: file.sha256
-                    })); setPatchError('');
+                    developerFileDraftStore.edit({ key: fileKey, path: file.path, text: file.text,
+                      originalText: file.text, originalSha256: file.sha256 }, text); setPatchError('');
                   }} />}
               </Suspense>
             </div>
@@ -640,7 +646,7 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
               {currentDraft?.text !== draftConfirm.text && <p role="alert">The draft changed after this confirmation opened. Keep the draft and review it again.</p>}
               <button type="button" disabled={fileQuery.isFetching || currentDraft?.text !== draftConfirm.text} onClick={() => {
                 if (draftConfirm.action === 'reload') void reloadFile(draftConfirm);
-                else { setDrafts(current => discardConfirmedDeveloperFileDraft(current, draftConfirm.key, draftConfirm.text)); setPatchError(''); closeDraftConfirm(); }
+                else { developerFileDraftStore.discard(draftConfirm.key, draftConfirm.text); setPatchError(''); closeDraftConfirm(); }
               }}>{draftConfirm.action === 'reload' ? 'Discard and reload' : 'Confirm discard'}</button>
               <button ref={cancelDraftConfirm} type="button" className="developer-file-quiet-button" onClick={closeDraftConfirm}>Keep draft</button>
             </div>}
