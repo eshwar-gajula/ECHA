@@ -62,7 +62,7 @@ export function validateTaskPlan(value: unknown): TaskPlan['steps'] {
   if (!Value.Check(taskPlanSchema, value)) throw new Error('INVALID_TASK_PLAN');
   const byId = new Map(value.steps.map(step => [step.id, step]));
   if (byId.size !== value.steps.length) throw new Error('DUPLICATE_PLAN_STEP');
-  if (value.steps.some(step => step.parallelReadOnly && step.acceptanceCheck)) throw new Error('INVALID_PARALLEL_PLAN_CHECK');
+  if (value.steps.some(step => step.parallelReadOnly && step.acceptanceCheck?.kind === 'tool-succeeded')) throw new Error('INVALID_PARALLEL_PLAN_CHECK');
   for (const step of value.steps) {
     const check = step.acceptanceCheck;
     if (check?.kind === 'workspace-file-sha256' && (isPrivateWorkspacePath(check.path) ||

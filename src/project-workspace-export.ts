@@ -9,7 +9,7 @@ import { getProjectRepositoryBinding } from './project-repository-binding.js';
 import { listProjectAttachments, projectAttachmentMetadataSchema } from './project-attachment-list.js';
 import { projectImageAssetSchema } from './project-image-asset-contracts.js';
 
-export const WORKSPACE_EXPORT_SECTIONS = ['instructions', 'conversations', 'artifacts', 'personalAgents', 'tasks', 'memories', 'knowledge', 'settings', 'history', 'attachments', 'imageAssets'] as const;
+export const WORKSPACE_EXPORT_SECTIONS = ['instructions', 'conversations', 'artifacts', 'personalAgents', 'personalAgentMemory', 'tasks', 'memories', 'knowledge', 'settings', 'history', 'attachments', 'imageAssets'] as const;
 export type WorkspaceExportSection = typeof WORKSPACE_EXPORT_SECTIONS[number];
 export const workspaceExportRequestSchema = Type.Object({
   sections: Type.Array(Type.Union(WORKSPACE_EXPORT_SECTIONS.map(section => Type.Literal(section))), { minItems: 1, maxItems: WORKSPACE_EXPORT_SECTIONS.length, uniqueItems: true })
@@ -19,7 +19,7 @@ const strict = { additionalProperties: false };
 const timestamp = Type.String();
 const nullableTimestamp = Type.Union([timestamp, Type.Null()]);
 const sectionFlags = Type.Object({ instructions: Type.Optional(Type.Boolean()), conversations: Type.Optional(Type.Boolean()),
-  artifacts: Type.Optional(Type.Boolean()), personalAgents: Type.Optional(Type.Boolean()), tasks: Type.Optional(Type.Boolean()),
+  artifacts: Type.Optional(Type.Boolean()), personalAgents: Type.Optional(Type.Boolean()), personalAgentMemory: Type.Optional(Type.Boolean()), tasks: Type.Optional(Type.Boolean()),
   memories: Type.Optional(Type.Boolean()), knowledge: Type.Optional(Type.Boolean()), settings: Type.Optional(Type.Boolean()), history: Type.Optional(Type.Boolean()),
   attachments: Type.Optional(Type.Boolean()), imageAssets: Type.Optional(Type.Boolean()) }, strict);
 export const workspaceExportResponseSchema = Type.Object({
@@ -35,6 +35,7 @@ export const workspaceExportResponseSchema = Type.Object({
   personalAgents: Type.Optional(Type.Array(Type.Object({ id: Type.String(), name: Type.String(), hasGoal: Type.Boolean(),
     hasPersonality: Type.Boolean(), hasInstructions: Type.Boolean(), privacy: Type.String(), state: Type.String(),
     createdAt: timestamp, updatedAt: timestamp }, strict), { maxItems: 500 })),
+  personalAgentMemory: Type.Optional(Type.Array(Type.Object({ id: Type.String(), agentId: Type.String(), cloudAllowed: Type.Boolean(), createdAt: timestamp }, strict), { maxItems: 500 })),
   tasks: Type.Optional(Type.Array(Type.Object({ id: Type.String(), state: Type.String(), revision: Type.Integer({ minimum: 0 }), createdAt: timestamp, updatedAt: timestamp }, strict), { maxItems: 500 })),
   memories: Type.Optional(Type.Array(Type.Object({ id: Type.String(), memoryType: Type.String(), revision: Type.Integer({ minimum: 1 }), createdAt: timestamp, updatedAt: timestamp }, strict), { maxItems: 500 })),
   knowledge: Type.Optional(Type.Array(Type.Object({ sourceId: Type.String(), path: Type.String(), sha256: Type.String(), bytes: Type.Integer({ minimum: 0 }), modifiedAt: timestamp, indexedAt: timestamp }, strict), { maxItems: 500 })),
@@ -75,6 +76,7 @@ export function exportProjectWorkspace(store: Pick<Store, 'db' | 'getProject' | 
       conversations: undefined as Array<Record<string, unknown>> | undefined,
       artifacts: undefined as Array<Record<string, unknown>> | undefined,
       personalAgents: undefined as Array<Record<string, unknown>> | undefined,
+      personalAgentMemory: undefined as Array<Record<string, unknown>> | undefined,
       tasks: undefined as Array<Record<string, unknown>> | undefined, memories: undefined as Array<Record<string, unknown>> | undefined,
       knowledge: undefined as Array<Record<string, unknown>> | undefined, history: undefined as Array<Record<string, unknown>> | undefined,
       attachments: undefined as ReturnType<typeof listProjectAttachments>['attachments'] | undefined,
@@ -145,6 +147,10 @@ export function exportProjectWorkspace(store: Pick<Store, 'db' | 'getProject' | 
           maxSteps: execution.maxSteps, executionRevision: execution.revision,
           repository: { configured: repository.configured, name: repository.name ? safe(repository.name) : null, revision: repository.revision } };
         result.truncated.settings = false;
+      } else if (section === 'personalAgentMemory') {
+        result.personalAgentMemory = read(section, `SELECT id,agent_id AS agentId,cloud_allowed AS cloudAllowed,created_at AS createdAt
+          FROM personal_agent_memory WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT ?`, [])
+          .map(row => ({ ...row, cloudAllowed: Boolean(row.cloudAllowed) }));
       } else if (section === 'personalAgents') {
         result.personalAgents = read(section, `SELECT id,name,CASE WHEN length(trim(goal))>0 THEN 1 ELSE 0 END AS hasGoal,
           CASE WHEN length(trim(personality))>0 THEN 1 ELSE 0 END AS hasPersonality,

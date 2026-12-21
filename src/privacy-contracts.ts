@@ -102,6 +102,7 @@ export const projectExportSchema = Type.Object({
   researchReports: Type.Array(durableResearchReportSchema, { maxItems: 100 }),
   personalAgents: rows(Type.Object({ id: text, name: text, goal: text, personality: text, instructions: text, privacy: text,
     state: text, createdAt: text, updatedAt: text }, object)),
+  personalAgentMemory: rows(Type.Object({ id: text, agentId: text, content: text, cloudAllowed: Type.Boolean(), createdAt: text }, object)),
   taskLinks: rows(Type.Object({ taskId: text, conversationId: text, messageId: text, createdAt: text }, object)),
   agentTaskLinks: rows(Type.Object({ agentId: text, taskId: text, createdAt: text }, object)),
   attachments: rows(projectAttachmentMetadataSchema),

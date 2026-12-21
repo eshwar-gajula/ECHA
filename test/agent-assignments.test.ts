@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { DATABASE_SCHEMA_VERSION } from '../src/schema-version.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -10,7 +11,7 @@ import type { Harness } from '../src/harness.js';
 import { AGENT_ASSIGNMENT_ROLE_VALUES, MAX_AGENT_ASSIGNMENTS_PER_TASK } from '../src/agent-assignments.js';
 import { captureWorkspaceDirectoryIdentity } from '../src/workspace-boundary.js';
 
-const token = 'agent-assignment-test-token-at-least-32';
+const token = randomUUID();
 const input = (overrides: Record<string, unknown> = {}) => ({
   specialist: 'research', objective: 'Find the current official constraints', acceptance: 'Return source names and verified excerpts', ...overrides
 });
@@ -30,7 +31,8 @@ test('schema 28 migrates assignments without losing task plans', () => {
     assert.equal((migrated.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, DATABASE_SCHEMA_VERSION);
     assert.equal(migrated.getTask(project.id, task.id)?.objective, 'Preserve this task');
     assert.equal(migrated.getTaskPlan(project.id, task.id)?.steps[0]?.id, 'read');
-    assert.equal(migrated.db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name LIKE 'agent_assignments_%'").get()?.count, 3);
+    const indexes = migrated.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_assignments'").all().map(row => row.name);
+    for (const name of ['agent_assignments_identity_child', 'agent_assignments_parent_created', 'agent_assignments_child', 'agent_assignments_activity_order']) assert.ok(indexes.includes(name), name);
   } finally { migrated.close(); }
 });
 

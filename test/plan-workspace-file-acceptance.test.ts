@@ -16,7 +16,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const check = { kind: 'workspace-file-sha256' as const, path: 'source.txt', sha256: hash(content) };
 const step = { id: 'inspect', objective: 'Inspect source', acceptance: 'Source matches the approved digest', dependsOn: [] };
 
-test('file acceptance validates direct public paths, digest and serial execution through the API', async () => {
+test('file acceptance validates direct public paths, digest and parallel restrictions through the API', async () => {
   const store = new Store(':memory:'), project = store.createProject('Plan checks');
   const task = store.createTask(project.id, 'Inspect');
   const token = randomBytes(32).toString('hex'), app = createApi(store, token);
@@ -31,16 +31,18 @@ test('file acceptance validates direct public paths, digest and serial execution
     for (const sha256 of ['', 'f'.repeat(63), 'z'.repeat(64)]) {
       assert.throws(() => validateTaskPlan({ steps: [{ ...step, acceptanceCheck: { ...check, sha256 } }] }));
     }
-    assert.throws(() => validateTaskPlan({ steps: [{ ...step, parallelReadOnly: true, acceptanceCheck: check }] }), /INVALID_PARALLEL_PLAN_CHECK/);
+    assert.equal(validateTaskPlan({ steps: [{ ...step, parallelReadOnly: true, acceptanceCheck: check }] }).length, 1);
+    assert.throws(() => validateTaskPlan({ steps: [{ ...step, parallelReadOnly: true,
+      acceptanceCheck: { kind: 'tool-succeeded', toolId: 'mcp.read' } }] }), /INVALID_PARALLEL_PLAN_CHECK/);
     const response = await app.request(url, { method: 'PUT', headers,
-      body: JSON.stringify({ revision: 0, steps: [{ ...step, acceptanceCheck: check }] }) });
+      body: JSON.stringify({ revision: 0, steps: [{ ...step, parallelReadOnly: true, acceptanceCheck: check }] }) });
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json() as { plan: { steps: Array<{ acceptanceCheck: unknown }> } }).plan.steps[0]?.acceptanceCheck, check);
     assert.deepEqual((await (await app.request(url, { headers })).json() as { plan: { steps: Array<{ acceptanceCheck: unknown }> } }).plan.steps[0]?.acceptanceCheck, check);
   } finally { await app.dispose(); store.close(); }
 });
 
-async function runFixture(mode: 'match' | 'missing' | 'wrong-path' | 'wrong-hash' | 'changed') {
+async function runFixture(mode: 'match' | 'missing' | 'wrong-path' | 'wrong-hash' | 'changed', parallelReadOnly = false) {
   const directory = mkdtempSync(join(tmpdir(), 'echa-plan-file-check-')), root = join(directory, 'workspace');
   mkdirSync(root); writeFileSync(join(root, 'source.txt'), content); writeFileSync(join(root, 'other.txt'), content);
   const store = new Store(join(directory, 'state.sqlite'));
@@ -51,14 +53,14 @@ async function runFixture(mode: 'match' | 'missing' | 'wrong-path' | 'wrong-hash
       turns++;
       if (mode === 'changed' && turns === 2) writeFileSync(join(root, 'source.txt'), 'Changed after read');
       const read = turns === 1 && mode !== 'missing';
-      return Response.json({ choices: [{ message: { tool_calls: [{ type: 'function', function: {
+      return Response.json({ choices: [{ message: { tool_calls: [{ id: `call-${turns}`, type: 'function', function: {
         name: read ? 'workspace_readText' : 'task_recordCompletion',
         arguments: JSON.stringify(read ? { path: mode === 'wrong-path' ? 'other.txt' : 'source.txt' } : { evidence: 'Reported complete' })
       } }] } }] });
     }) as typeof fetch);
   try {
     const project = store.createProject('Plan'), task = store.createTask(project.id, 'Inspect file');
-    store.saveTaskPlan(project.id, task.id, 0, { steps: [{ ...step, acceptanceCheck: {
+    store.saveTaskPlan(project.id, task.id, 0, { steps: [{ ...step, parallelReadOnly, acceptanceCheck: {
       ...check, sha256: mode === 'wrong-hash' ? '0'.repeat(64) : check.sha256 } }] });
     const result = await new Harness(store, registry, root).runNext(project.id,
       { privacy: 'local-only', workspaceRoot: root, taskId: task.id }, () => {});
@@ -77,6 +79,53 @@ test('serial native completion requires a real matching read and independent sta
     assert.match(result.evidence ?? '', mode === 'changed' ? /TASK_PLAN_STEP_EVIDENCE_CHANGED/ : /TASK_PLAN_ACCEPTANCE_CHECK_FAILED/, mode);
     assert.deepEqual(result.claims, [], mode);
   }
+});
+
+test('parallel native completion requires matching independent reads and rejects changed files', async () => {
+  const success = await runFixture('match', true);
+  assert.equal(success.state, 'verifying');
+  assert.equal(success.readiness, 'completed');
+  assert.deepEqual(success.claims, [{ kind: 'workspace.readText', path: check.path, sha256: check.sha256 }]);
+  for (const mode of ['missing', 'wrong-path', 'wrong-hash', 'changed'] as const) {
+    const result = await runFixture(mode, true);
+    assert.equal(result.state, 'failed', mode);
+    assert.equal(result.readiness, 'failed', mode);
+    assert.match(result.evidence ?? '', mode === 'changed' ? /TASK_PLAN_STEP_EVIDENCE_CHANGED/ : /TASK_PLAN_ACCEPTANCE_CHECK_FAILED/, mode);
+    assert.deepEqual(result.claims, [], mode);
+  }
+});
+
+test('two parallel steps publish their own checked file evidence in one batch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-parallel-file-check-'));
+  const store = new Store(':memory:');
+  writeFileSync(join(root, 'source.txt'), content);
+  writeFileSync(join(root, 'other.txt'), 'Other source\n');
+  const registry = new ModelRegistry([{ id: 'local', kind: 'local', baseUrl: 'http://127.0.0.1:11411/v1' }],
+    (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith('/models')) return Response.json({ data: [{ id: 'model', capabilities: ['chat', 'tools'] }] });
+      const request = input instanceof Request ? input : new Request(input, init);
+      const body = await request.json() as { messages: Array<{ role: string; content: string }> };
+      const text = body.messages.map(message => message.content).join('\n');
+      const path = text.includes('Read other.txt with workspace_readText') ? 'other.txt' : 'source.txt';
+      const read = !body.messages.some(message => message.role === 'tool');
+      await new Promise(resolve => setTimeout(resolve, 15));
+      return Response.json({ choices: [{ message: { tool_calls: [{ id: `call-${path}`, type: 'function', function: {
+        name: read ? 'workspace_readText' : 'task_recordCompletion',
+        arguments: JSON.stringify(read ? { path } : { evidence: `Reviewed ${path}` })
+      } }] } }] });
+    }) as typeof fetch);
+  try {
+    const project = store.createProject('Parallel checks'), task = store.createTask(project.id, 'Inspect both sources');
+    store.saveTaskPlan(project.id, task.id, 0, { steps: [
+      { ...step, id: 'first', parallelReadOnly: true, acceptanceCheck: check },
+      { ...step, id: 'second', parallelReadOnly: true, acceptanceCheck: { ...check, path: 'other.txt', sha256: hash('Other source\n') } }
+    ] });
+    const result = await new Harness(store, registry, root).runNext(project.id, { privacy: 'local-only', workspaceRoot: root, taskId: task.id }, () => {});
+    assert.equal(result?.state, 'verifying', result?.evidence);
+    const events = store.events(project.id).filter(event => ['task.plan-step-started', 'task.plan-step-finished'].includes(event.type));
+    assert.deepEqual(events.map(event => event.type), ['task.plan-step-started', 'task.plan-step-started', 'task.plan-step-finished', 'task.plan-step-finished']);
+    assert.deepEqual(new Set(store.getTaskWorkspaceCompletionClaims(project.id, task.id).map(claim => claim.path)), new Set(['source.txt', 'other.txt']));
+  } finally { registry.dispose(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('reused completed steps cannot bypass the file acceptance check on restart', async () => {

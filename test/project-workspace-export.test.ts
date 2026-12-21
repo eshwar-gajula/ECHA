@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +7,32 @@ import test from 'node:test';
 import { Hono } from 'hono';
 import { Store } from '../src/storage.js';
 import { exportProjectWorkspace } from '../src/project-workspace-export.js';
+import { addPersonalAgentMemory, deletePersonalAgentMemory } from '../src/personal-agent-memory.js';
+
+test('agent note exports preserve scope and metadata never includes note text', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Export notes'), other = store.createProject('Other notes');
+    const agent = store.createPersonalAgent(project.id, { name: 'Agent', goal: 'Review' });
+    const foreign = store.createPersonalAgent(other.id, { name: 'Foreign', goal: 'Review' });
+    const note = addPersonalAgentMemory(store.db, project.id, agent.id, { content: 'Private agent note', cloudAllowed: false })!;
+    addPersonalAgentMemory(store.db, other.id, foreign.id, { content: 'Foreign private note', cloudAllowed: true });
+    const full = store.exportProject(project.id)!;
+    assert.equal(full.personalAgentMemory.length, 1);
+    assert.equal(full.personalAgentMemory[0]?.content, 'Private agent note');
+    assert.equal(full.personalAgentMemory[0]?.cloudAllowed, false);
+    assert.doesNotMatch(JSON.stringify(full), /Foreign private note/u);
+    const metadata = exportProjectWorkspace(store, project.id, { sections: ['personalAgentMemory'] })!;
+    assert.deepEqual(metadata.personalAgentMemory?.[0], { id: note.id, agentId: agent.id, cloudAllowed: false, createdAt: note.createdAt });
+    assert.doesNotMatch(JSON.stringify(metadata), /Private agent note|Foreign private note/u);
+    assert.equal(exportProjectWorkspace(store, other.id, { sections: ['personalAgents'] })?.personalAgentMemory, undefined);
+    assert.equal(deletePersonalAgentMemory(store.db, other.id, agent.id, note.id), false);
+    assert.equal(deletePersonalAgentMemory(store.db, project.id, agent.id, note.id), true);
+    assert.equal(store.exportProject(project.id)?.personalAgentMemory.length, 0);
+    assert.equal(exportProjectWorkspace(store, project.id, { sections: ['personalAgentMemory'] })?.personalAgentMemory?.length, 0);
+    assert.equal(store.exportProject(other.id)?.personalAgentMemory.length, 1);
+  } finally { store.close(); }
+});
 import { createProjectWorkspaceExportApi } from '../src/project-workspace-export-api.js';
 import { createApi } from '../src/api.js';
 import { Harness } from '../src/harness.js';
@@ -48,7 +75,7 @@ test('workspace export endpoint is bounded, strict, redacts known secrets and mo
   const dir = mkdtempSync(join(tmpdir(), 'echa-workspace-export-api-'));
   const store = new Store(join(dir, 'test.db'));
   try {
-    const secret = 'fixture-known-secret-12345678';
+    const secret = randomUUID();
     const project = store.createProject(`Project ${secret}`);
     store.createConversation(project.id, `Title ${secret}`);
     const app = new Hono();
@@ -86,7 +113,7 @@ test('workspace export reports truncation instead of silently omitting older con
 
 test('gateway publishes and enforces the authenticated workspace export contract', async () => {
   const store = new Store(':memory:');
-  const token = 'workspace-contract-test-token-32-characters';
+  const token = randomUUID();
   const models = new ModelRegistry([]);
   const app = createApi(store, token, models, undefined, new Harness(store, models));
   const project = store.createProject('Workspace');

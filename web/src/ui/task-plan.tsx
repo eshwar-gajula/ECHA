@@ -259,8 +259,9 @@ export function TaskPlanPanel({ client, projectId, task }: {
           setValidation('Resource limits must use whole numbers within the displayed ranges.');
           return;
         }
-        if (normalized.some(step => !hasValidPlanCheck(step.acceptanceCheck) || (step.parallelReadOnly && step.acceptanceCheck))) {
-          setValidation('File evidence requires a relative workspace path and a 64-character SHA-256. Evidence checks require serial steps.');
+        if (normalized.some(step => !hasValidPlanCheck(step.acceptanceCheck) ||
+          (step.parallelReadOnly && step.acceptanceCheck?.kind === 'tool-succeeded'))) {
+          setValidation('File evidence requires a relative workspace path and a 64-character SHA-256. Tool evidence requires serial steps.');
           return;
         }
         if (hasDependencyCycle(normalized)) {
@@ -307,7 +308,8 @@ export function TaskPlanPanel({ client, projectId, task }: {
               <p className="help-text">Milestones highlight reported progress. Final task verification remains separate.</p>
               <label><input id={`${idPrefix}-${step.id}-parallel`} type="checkbox" checked={step.parallelReadOnly ?? false} onChange={event => {
                 const parallelReadOnly = event.target.checked;
-                updateStep(step.id, current => ({ ...current, parallelReadOnly, ...(parallelReadOnly ? { acceptanceCheck: undefined } : {}) }));
+                updateStep(step.id, current => ({ ...current, parallelReadOnly,
+                  ...(parallelReadOnly && current.acceptanceCheck?.kind === 'tool-succeeded' ? { acceptanceCheck: undefined } : {}) }));
               }} /> Allow parallel read-only execution</label>
               <p className="help-text">Eligible local workspace steps may run together. Parallel steps can only list, search, or read files. Final verification remains separate.</p>
               <label htmlFor={`${idPrefix}-${step.id}-specialist`}>Specialist role</label>
@@ -320,7 +322,7 @@ export function TaskPlanPanel({ client, projectId, task }: {
               <p className="help-text">Selecting a role changes task guidance. Available tools depend on the task policy and granted capabilities.</p>
               <p>Role guidance is bounded by the task policy. Read-only roles cannot propose file changes; role selection does not grant new permissions.</p>
               <label htmlFor={`${idPrefix}-${step.id}-check`}>Required acceptance evidence</label>
-              <select id={`${idPrefix}-${step.id}-check`} value={checkSelection(step.acceptanceCheck)} disabled={step.parallelReadOnly === true}
+              <select id={`${idPrefix}-${step.id}-check`} value={checkSelection(step.acceptanceCheck)}
                 onChange={event => {
                   const selection = event.target.value;
                   clearHashRequest(step.id);
@@ -330,10 +332,10 @@ export function TaskPlanPanel({ client, projectId, task }: {
                       : toolId ? { kind: 'tool-succeeded', toolId } : undefined }));
                 }}>
                 <option value="">None</option>
-                {evidenceTools.map(tool => <option key={tool.id} value={tool.id}>{tool.label} in this step</option>)}
+                {evidenceTools.map(tool => <option key={tool.id} value={tool.id} disabled={step.parallelReadOnly === true}>{tool.label} in this step</option>)}
                 <option value="workspace-file-sha256">Workspace file with expected SHA-256</option>
               </select>
-              <p>{step.parallelReadOnly ? 'Evidence checks are unavailable for parallel read-only steps.' : 'Tool evidence confirms an authorized call succeeded. File evidence also checks the expected content hash against an independent read.'}</p>
+              <p>{step.parallelReadOnly ? 'Parallel steps support independently verified file hashes. Other tool evidence requires serial execution.' : 'Tool evidence confirms an authorized call succeeded. File evidence also checks the expected content hash against an independent read.'}</p>
               {step.acceptanceCheck?.kind === 'workspace-file-sha256' && <>
                 <label htmlFor={`${idPrefix}-${step.id}-evidence-path`}>Workspace file path</label>
                 <input id={`${idPrefix}-${step.id}-evidence-path`} required maxLength={1000} value={step.acceptanceCheck.path}

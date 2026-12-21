@@ -34,14 +34,17 @@ try {
   const other = store.createProject('Other video fixture');
   const token = randomBytes(32).toString('hex');
   app = createApi(store, token, new ModelRegistry([]), resolve('web/dist'));
-  const api = app, extractionStatuses: number[] = [], mutations: string[] = [];
+  const api = app, extractionStatuses: number[] = [], imageSaveStatuses: number[] = [], mutations: string[] = [];
   server = serve({ hostname: '127.0.0.1', port: 0, fetch: async request => {
     const url = new URL(request.url);
     if (request.method !== 'GET') {
-      if (request.method !== 'POST' || url.pathname !== `/v1/projects/${project.id}/video/frames` || url.search !== '?seconds=1') {
-        mutations.push(url.pathname); return new Response(null, { status: 403 });
+      if (request.method === 'POST' && url.pathname === `/v1/projects/${project.id}/video/frames` && url.search === '?seconds=1') {
+        const response = await api.fetch(request); extractionStatuses.push(response.status); return response;
       }
-      const response = await api.fetch(request); extractionStatuses.push(response.status); return response;
+      if (request.method === 'POST' && url.pathname === `/v1/projects/${project.id}/image-assets` && !url.search) {
+        const response = await api.fetch(request); imageSaveStatuses.push(response.status); return response;
+      }
+      mutations.push(url.pathname); return new Response(null, { status: 403 });
     }
     return api.fetch(request);
   } });
@@ -50,12 +53,18 @@ try {
   const address = local.address(); assert.ok(address && typeof address !== 'string');
   browser = await launchIsolatedBrowser(executable);
   const origin = `http://127.0.0.1:${address.port}`;
-  let approvals = 0;
+  let approvals = 0, imageApprovals = 0;
   page = await createPage(browser.client, origin + '/', undefined, request => {
-    if (approvals || request.method !== 'POST' || request.contentType !== 'video/mp4' || typeof request.url !== 'string') return false;
+    if (request.method !== 'POST' || typeof request.url !== 'string') return false;
     const url = new URL(request.url);
-    if (url.origin !== origin || url.pathname !== `/v1/projects/${project.id}/video/frames` || url.search !== '?seconds=1') return false;
-    approvals++; return true;
+    if (url.origin !== origin) return false;
+    if (!approvals && request.contentType === 'video/mp4' && url.pathname === `/v1/projects/${project.id}/video/frames` && url.search === '?seconds=1') {
+      approvals++; return true;
+    }
+    if (!imageApprovals && request.contentType?.startsWith('multipart/form-data;') && url.pathname === `/v1/projects/${project.id}/image-assets` && !url.search) {
+      imageApprovals++; return true;
+    }
+    return false;
   });
   const client = browser.client, session = page.sessionId;
   await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, session);
@@ -102,6 +111,17 @@ try {
   assert.equal(await read("document.querySelector('.video-frame-preview')?.getAttribute('aria-label')"), 'Review extracted frame');
   assert.equal(await read("document.querySelector('.video-frame-preview img').naturalHeight"), 180);
   assert.deepEqual(extractionStatuses, [200]); assert.equal(approvals, 1);
+  assert.deepEqual(imageSaveStatuses, [], 'Extracting a frame does not automatically save it');
+  await read(`(() => {const e=document.querySelector('.video-frame-preview .project-image-save input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Reviewed video frame');
+    e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await click('.video-frame-preview .project-image-save button');
+  await until("document.querySelector('.video-frame-preview .project-image-save')?.textContent.includes('Image saved to the project library')", 'explicit frame save');
+  assert.deepEqual(imageSaveStatuses, [201]); assert.equal(imageApprovals, 1);
+  const saved = await (await api.request(`/v1/projects/${project.id}/image-assets`, { headers: { authorization: `Bearer ${token}` } })).json() as { assets: Array<{ title: string; width: number; height: number }> };
+  assert.equal(saved.assets.length, 1); assert.deepEqual([saved.assets[0]?.title, saved.assets[0]?.width, saved.assets[0]?.height], ['Reviewed video frame', 320, 180]);
+  const foreign = await (await api.request(`/v1/projects/${other.id}/image-assets`, { headers: { authorization: `Bearer ${token}` } })).json() as { assets: unknown[] };
+  assert.deepEqual(foreign.assets, []);
   await button('Add frame to draft');
   await until("document.querySelector('.attachment-staging')?.textContent.includes('video-frame.png')", 'draft staging');
   await until("document.activeElement === document.querySelector('.video-frame-capture input[type=number]')", 'timestamp focus after adding');
@@ -118,7 +138,7 @@ try {
   await until("!document.querySelector('.video-frame-preview') && !document.querySelector('.attachment-staging')", 'scope cleanup');
   assert.equal(store.getConversation(project.id, conversation.id)?.id, conversation.id);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, realFfmpeg: true,
-    scopedApprovals: approvals, extractionStatuses, preview: '320x180 PNG', explicitConsent: true, reviewFocus: true,
+    scopedApprovals: approvals, extractionStatuses, imageSaveStatuses, projectScopedSave: true, preview: '320x180 PNG', explicitConsent: true, reviewFocus: true,
     fileReselection: true, stagedWithoutUpload: true, scopeCleanup: true }));
 } catch (error) { failure = error; }
 finally {

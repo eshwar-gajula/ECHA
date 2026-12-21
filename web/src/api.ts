@@ -16,7 +16,7 @@ export type { LocalDatasetProfile } from './ui/local-dataset-profile-validation'
 export type Project = { id: string; name: string; createdAt: string };
 export type RealtimeVoiceStatus = { available: boolean; reason: 'not-configured' | 'cloud-consent-required' | 'ready'; model?: string; transcription?: boolean };
 export type RealtimeVoiceSession = { value: string; expiresAt: number; model: string };
-export type WorkspaceExportSection = 'instructions' | 'conversations' | 'artifacts' | 'personalAgents' | 'tasks' | 'memories' | 'knowledge' | 'settings' | 'history' | 'attachments' | 'imageAssets';
+export type WorkspaceExportSection = 'instructions' | 'conversations' | 'artifacts' | 'personalAgents' | 'personalAgentMemory' | 'tasks' | 'memories' | 'knowledge' | 'settings' | 'history' | 'attachments' | 'imageAssets';
 export type GitHubConnectorStatus = { configured: boolean; connected: boolean; privacy: Privacy; login?: string; retryAt?: number };
 export type CalendarConnectorStatus = { configured: boolean; connected: boolean; privacy: Privacy; canRevokeGrant?: boolean; expiresAt?: number; retryAt?: number };
 export type CalendarEventPage = { events: Array<{ id: string; title: string; start: string; end: string | null; allDay: boolean }>;

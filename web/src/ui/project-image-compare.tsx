@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { createProjectImageAssetsClient, ProjectImageAsset } from '../project-image-assets';
+import { readProjectImageReference } from '../project-image-reference';
 import { Button } from './button';
 import { ImageComparisonReview } from './image-comparison-review';
 import { validImageComparison, type LocalImageComparison } from './local-image-comparison-validation';
@@ -35,12 +36,18 @@ export function ProjectImageCompare({ projectId, client, assets }: { projectId: 
   }, [assets, first, second]);
   async function run() {
     if (!first || !second || first === second || !consent || operation.current) return;
+    const firstAsset = assets.find(asset => asset.id === first && asset.projectId === projectId);
+    const secondAsset = assets.find(asset => asset.id === second && asset.projectId === projectId);
+    if (!firstAsset || !secondAsset) { setError('These images are no longer available in this project.'); return; }
     const current = new AbortController(); operation.current = current; setBusy(true); setError('');
     try {
       const output = await client.compareProjectImages(projectId, first, second, difference, current.signal);
       if (current.signal.aborted || operation.current !== current) return;
       if (!validImageComparison(output, difference)) throw new Error('Invalid comparison.');
-      const images = await Promise.all([client.readProjectImage(projectId, first, current.signal), client.readProjectImage(projectId, second, current.signal)]);
+      const images = await Promise.all([firstAsset, secondAsset].map(async asset => {
+        const blob = await client.readProjectImage(projectId, asset.id, current.signal);
+        return readProjectImageReference(blob, asset, current.signal);
+      }));
       if (current.signal.aborted || operation.current !== current) return;
       try { for (const image of images) urls.current.push(URL.createObjectURL(image)); }
       catch (problem) { for (const url of urls.current) URL.revokeObjectURL(url); urls.current = []; throw problem; }

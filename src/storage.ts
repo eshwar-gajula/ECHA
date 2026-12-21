@@ -2250,7 +2250,7 @@ export class Store {
         memories: [] as Record<string, unknown>[], tasks: [] as Record<string, unknown>[],
         artifacts: [] as Record<string, unknown>[], imageAssets: [] as Record<string, unknown>[], knowledgeSources: [] as Record<string, unknown>[],
         researchReports: [] as Record<string, unknown>[],
-        personalAgents: [] as Record<string, unknown>[], taskLinks: [] as Record<string, unknown>[],
+        personalAgents: [] as Record<string, unknown>[], personalAgentMemory: [] as Record<string, unknown>[], taskLinks: [] as Record<string, unknown>[],
         agentTaskLinks: [] as Record<string, unknown>[], attachments: [] as Record<string, unknown>[],
         history: [] as Record<string, unknown>[], artifactVersions: [] as Record<string, unknown>[],
         personalAgentSchedules: [] as Record<string, unknown>[], personalAgentTriggers: [] as Record<string, unknown>[],
@@ -2297,6 +2297,8 @@ export class Store {
           modified_at AS modifiedAt,indexed_at AS indexedAt FROM knowledge_documents WHERE project_id=? ORDER BY id`],
         ['personalAgents', `SELECT id,name,goal,personality,instructions,privacy,state,created_at AS createdAt,updated_at AS updatedAt
           FROM personal_agents WHERE project_id=? ORDER BY created_at,id`],
+        ['personalAgentMemory', `SELECT id,agent_id AS agentId,content,cloud_allowed AS cloudAllowed,created_at AS createdAt
+          FROM personal_agent_memory WHERE project_id=? ORDER BY created_at,id`],
         ['taskLinks', `SELECT ct.task_id AS taskId,ct.conversation_id AS conversationId,ct.message_id AS messageId,ct.created_at AS createdAt
           FROM conversation_tasks ct JOIN tasks t ON t.id=ct.task_id JOIN conversations c ON c.id=ct.conversation_id
           JOIN messages m ON m.id=ct.message_id AND m.conversation_id=c.id
@@ -2348,7 +2350,8 @@ export class Store {
           }
           bytes += Buffer.byteLength(JSON.stringify(row), 'utf8') + 1;
           if (bytes > MAX_PROJECT_EXPORT_BYTES) throw new Error('PROJECT_EXPORT_TOO_LARGE');
-          const output = { ...row };
+          const output: Record<string, unknown> = { ...row };
+          if (section === 'personalAgentMemory') output.cloudAllowed = Boolean(output.cloudAllowed);
           if (section === 'attachments' && typeof output.name === 'string') output.name = redactSecrets(output.name.split(/[\\/]/u).at(-1) ?? 'Attachment');
           if (section === 'history' && typeof output.type === 'string') output.type = redactSecrets(output.type);
           result[section].push(output);

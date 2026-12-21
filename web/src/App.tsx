@@ -4288,6 +4288,7 @@ export function App() {
                 {activeProjectId && videoFrameStatus.isLoading ? <p role="status">Checking local video extraction…</p> :
                   capturePanelOpen && !videoFrameStatus.isError && <Suspense fallback={<p role="status">Loading video controls…</p>}><VideoFrameCapture scopeId={activeProjectId ? JSON.stringify([activeProjectId, activeConversationId, conversationView]) : null}
                     configured={videoFrameStatus.data?.configured === true} disabled={!canStageAttachments || !capturePanelOpen}
+                    projectId={activeProjectId} assetClient={client}
                     extract={client && activeProjectId ? (file, seconds, signal) => client.extractLocalVideoFrame(activeProjectId, file, seconds, signal) : null}
                     onCapture={file => { if (canStageAttachments) stageAttachmentFiles([file]); }} /></Suspense>}
             </details>

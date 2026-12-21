@@ -3,7 +3,7 @@ import { claimReadyPlanBatch, type PlanBatchClaim } from './plan-batch-claims.js
 import { PlanStepExecution } from './plan-step-execution.js';
 import { PlanStepSignal } from './plan-step-signal.js';
 import { selectReadyPlanBatch, type PlanDispatchPolicy } from './plan-ready-batch.js';
-import { planMilestoneEvidence, type TaskPlan } from './task-plan.js';
+import { matchesPlanWorkspaceCheck, planMilestoneEvidence, type TaskPlan } from './task-plan.js';
 import { serializeSafeTelemetry } from './telemetry-secret-guard.js';
 import type { PromptMessage } from './prompt-composition.js';
 import type { Store } from './storage.js';
@@ -18,6 +18,9 @@ export type ParallelPlanOptions = {
   projectId: string; taskId: string; revision: number; leaseId: string;
   maxConcurrency: number; policies: ReadonlyMap<string, PlanDispatchPolicy>; signal: AbortSignal;
   messagesForStep: (step: Step) => readonly PromptMessage[];
+  /** Recheck the authorized workspace immediately before publishing the batch.
+   * Required whenever any step reports file claims. */
+  readHash?: (path: string, signal: AbortSignal) => Promise<string>;
   /** Trusted executor. Reauthorize each tool dispatch, allow only read-only tools
    * for parallel policies, and independently verify reads before addCheckedRead.
    * The callback must honor cancellation and must not share mutable step context. */
@@ -114,8 +117,10 @@ export async function executeParallelPlanBatch(store: Store, options: ParallelPl
         if (step.acceptanceCheck?.kind === 'tool-succeeded' && !execution.toolSucceeded(step.acceptanceCheck.toolId)) {
           throw new Error('TASK_PLAN_ACCEPTANCE_CHECK_FAILED');
         }
-        // File checks require the serial executor's independent verification.
-        if (step.acceptanceCheck?.kind === 'workspace-file-sha256') throw new Error('TASK_PLAN_ACCEPTANCE_CHECK_FAILED');
+        // The executor adds only independently rechecked reads. A report alone
+        // cannot satisfy the expected path and digest.
+        if (step.acceptanceCheck?.kind === 'workspace-file-sha256' &&
+            !matchesPlanWorkspaceCheck(step.acceptanceCheck, execution.checkedReadClaims())) throw new Error('TASK_PLAN_ACCEPTANCE_CHECK_FAILED');
         return { claim, state: 'completed', report, claims: execution.checkedReadClaims() };
       } catch (error) {
         if (!failedClaim && !options.signal.aborted) failedClaim = claim.claimId;
@@ -123,6 +128,20 @@ export async function executeParallelPlanBatch(store: Store, options: ParallelPl
         throw error;
       }
     }));
+    options.signal.throwIfAborted();
+    // A sibling may finish much earlier than the rest of the batch. Revalidate
+    // every distinct path after all workers settle and before unlocking dependants.
+    const hashes = new Map<string, string>();
+    for (const outcome of outcomes) for (const claim of outcome.claims ?? []) {
+      const previous = hashes.get(claim.path);
+      if (previous !== undefined && previous !== claim.sha256) throw new Error('TASK_PLAN_STEP_EVIDENCE_CHANGED');
+      hashes.set(claim.path, claim.sha256);
+    }
+    if (hashes.size && !options.readHash) throw new Error('TASK_PLAN_WORKSPACE_VERIFIER_REQUIRED');
+    for (const [path, hash] of hashes) {
+      options.signal.throwIfAborted();
+      if (await options.readHash!(path, options.signal) !== hash) throw new Error('TASK_PLAN_STEP_EVIDENCE_CHANGED');
+    }
     options.signal.throwIfAborted();
     finishBatch(store, options, outcomes);
     return claims;

@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from './button';
+import type { createProjectImageAssetsClient } from '../project-image-assets';
+import { SaveProjectImage } from './project-image-library';
 import { canAddVideoFrame, isTimestampWithinVideo, isVideoFramePreview, isVideoFrameSource, parseVideoFrameSeconds,
   videoFrameDuration, videoPositionTimestamp } from './video-frame-validation';
 
@@ -7,6 +9,9 @@ export type VideoFrameCaptureProps = {
   scopeId: string | null;
   configured: boolean;
   disabled?: boolean;
+  /** Optional project library destination. Saving requires a separate explicit action. */
+  projectId?: string | null;
+  assetClient?: ReturnType<typeof createProjectImageAssetsClient> | null;
   extract: ((file: File, seconds: number, signal: AbortSignal) => Promise<Blob>) | null;
   onCapture: (file: File) => void;
 };
@@ -15,7 +20,7 @@ export function VideoFrameCapture(props: VideoFrameCaptureProps) {
   return <FrameControls key={JSON.stringify([props.scopeId, props.configured])} {...props} />;
 }
 
-function FrameControls({ scopeId, configured, disabled = false, extract, onCapture }: VideoFrameCaptureProps) {
+function FrameControls({ scopeId, configured, disabled = false, projectId, assetClient, extract, onCapture }: VideoFrameCaptureProps) {
   const id = useId();
   const [file, setFile] = useState<File | null>(null);
   const [seconds, setSeconds] = useState('0');
@@ -177,6 +182,7 @@ function FrameControls({ scopeId, configured, disabled = false, extract, onCaptu
       <img src={preview} alt="Extracted video frame" onError={() => { discard(); setError('The frame could not be displayed.'); }} />
       <Button disabled={!available} onClick={add}>Add frame to draft</Button>
       <Button variant="outline" onClick={() => { discard(); setStatus('Frame discarded.'); requestFocus('timestamp'); }}>Discard frame</Button>
+      {projectId && assetClient && image.current && <SaveProjectImage key={preview} projectId={projectId} image={image.current.blob} client={assetClient} />}
     </div>}
   </section>;
 }

@@ -603,7 +603,7 @@ export class Harness {
         !options.browserUrl && !options.approvalId && !options.securityReviewAuthorized && !options.isolatedTestsAuthorized && !options.reviewedVoiceRun && !options.background && !options.supervisorRunId &&
         !options.recoveryPacketId && !options.synthesisPacketId && !options.pluginSkill);
       const parallelStep = (step: NonNullable<typeof plan>['steps'][number]) =>
-        parallelEligible && step.parallelReadOnly === true && !step.acceptanceCheck;
+        parallelEligible && step.parallelReadOnly === true && step.acceptanceCheck?.kind !== 'tool-succeeded';
       if (plan?.steps.some(step => step.parallelReadOnly) && !parallelEligible) throw new Error('PARALLEL_READONLY_SCOPE_UNAVAILABLE');
       if (plan && activePlanStep && !parallelStep(activePlanStep)) activePlanClaim = claimSerialStep(plan.revision, activePlanStep.id);
       const armStepBudget = () => {
@@ -880,6 +880,12 @@ export class Harness {
           };
           const claims = await executeParallelPlanBatch(this.store, {
             projectId, taskId: task.id, revision: plan.revision, leaseId, maxConcurrency: 4, policies, signal: controller.signal,
+            readHash: async (path, readSignal) => {
+              await assertAuthorized(readSignal);
+              const file = await this.toolsRead(path, workspaceIdentity, readSignal);
+              await assertAuthorized(readSignal);
+              return file.sha256;
+            },
             messagesForStep: item => [{ role: 'system', content: baseSystemPolicy },
               ...(projectInstructionsContext ? [projectInstructionsContext] : []),
               ...priorReports(),

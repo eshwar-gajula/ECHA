@@ -5,7 +5,7 @@ import { Button } from './button';
 
 const workspaceSections: Array<{ id: WorkspaceExportSection; label: string }> = [
   { id: 'instructions', label: 'Instruction status' }, { id: 'conversations', label: 'Conversation summaries' },
-  { id: 'artifacts', label: 'Artifact metadata' }, { id: 'personalAgents', label: 'Personal agent metadata' },
+  { id: 'artifacts', label: 'Artifact metadata' }, { id: 'personalAgents', label: 'Personal agent metadata' }, { id: 'personalAgentMemory', label: 'Agent memory metadata' },
   { id: 'imageAssets', label: 'Saved image metadata' },
   { id: 'tasks', label: 'Task status' }, { id: 'memories', label: 'Memory metadata' }, { id: 'knowledge', label: 'Indexed source metadata' },
   { id: 'settings', label: 'Project settings' }, { id: 'history', label: 'Activity history metadata' }, { id: 'attachments', label: 'Conversation file metadata' }
@@ -96,7 +96,7 @@ export function ProjectDataExport({ client, projectId }: {
   return <section className="project-privacy" aria-labelledby="project-data-export-title">
     <div className="project-privacy-heading"><div><p className="projects-eyebrow">DATA CONTROLS</p>
       <h3 id="project-data-export-title">Export project data</h3>
-      <p>Download project instructions, conversations, branch links, citations, feedback, memories, tasks, personal agent profiles, schedules, triggers, execution summaries, settings, artifact versions, attachment metadata, activity summaries, indexed source metadata and saved image data as JSON.</p>
+      <p>Download project instructions, conversations, branch links, citations, feedback, memories, tasks, personal agent profiles and memory notes, schedules, triggers, execution summaries, settings, artifact versions, attachment metadata, activity summaries, indexed source metadata and saved image data as JSON.</p>
       <p>Trash, temporary chats, attachment files, absolute workspace paths, background execution grants and operational credentials are excluded. An export containing the local session credential is blocked.</p>
       <p>The file is unencrypted. Its contents may include sensitive information you entered. Store it securely.</p>
     </div></div>

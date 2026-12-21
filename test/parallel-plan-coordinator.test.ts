@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Store } from '../src/storage.js';
 import { executeParallelPlanBatch, type ParallelPlanOptions } from '../src/parallel-plan-coordinator.js';
 import { claimReadyPlanBatch } from '../src/plan-batch-claims.js';
@@ -63,6 +67,41 @@ test('failure cancels a hanging sibling and durably closes every claim', async (
     assert.deepEqual(f.states(), [['a', 'failed'], ['b', 'cancelled']]);
     assert.equal(f.store.getTaskPlanReadiness(f.project.id, f.task.id)?.readiness.get('c'), 'blocked');
   } finally { f.store.close(); }
+});
+
+test('batch rechecks earlier sibling file evidence before publishing or unlocking dependencies', async () => {
+  const f = fixture();
+  const root = mkdtempSync(join(tmpdir(), 'echa-batch-recheck-'));
+  const file = join(root, 'source.txt');
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  writeFileSync(file, 'original');
+  try {
+    await assert.rejects(executeParallelPlanBatch(f.store, { ...f.options,
+      async execute({ step, execution }) {
+        if (step.id === 'a') execution.addCheckedRead({ kind: 'workspace.readText', path: 'source.txt', sha256: hash('original') });
+        else { await delay(10); writeFileSync(file, 'changed by another process'); }
+        return { text: `Report ${step.id}` };
+      },
+      async readHash(path) { return hash(readFileSync(join(root, path), 'utf8')); }
+    }), /TASK_PLAN_STEP_EVIDENCE_CHANGED/u);
+    assert.deepEqual(f.states(), [['a', 'cancelled'], ['b', 'cancelled']]);
+    assert.equal(f.store.getTaskPlanReadiness(f.project.id, f.task.id)?.readiness.get('c'), 'blocked');
+  } finally { f.store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('batch requires a verifier for file claims and rejects conflicting sibling hashes', async () => {
+  for (const conflicting of [false, true]) {
+    const f = fixture();
+    try {
+      await assert.rejects(executeParallelPlanBatch(f.store, { ...f.options,
+        async execute({ step, execution }) {
+          execution.addCheckedRead({ kind: 'workspace.readText', path: 'same.txt', sha256: (conflicting && step.id === 'b' ? 'b' : 'a').repeat(64) });
+          return { text: 'Report' };
+        }
+      }), conflicting ? /TASK_PLAN_STEP_EVIDENCE_CHANGED/u : /TASK_PLAN_WORKSPACE_VERIFIER_REQUIRED/u);
+      assert.deepEqual(f.states(), [['a', 'cancelled'], ['b', 'cancelled']]);
+    } finally { f.store.close(); }
+  }
 });
 
 test('parent cancellation closes claims and a pre-aborted signal creates none', async () => {

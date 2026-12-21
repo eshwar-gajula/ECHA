@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { createProjectImageAssetsClient, ProjectImageAsset } from '../project-image-assets';
+import { readProjectImageReference } from '../project-image-reference';
 import type { createApi } from '../api';
 import { Button } from './button';
 import { ProjectImageAnalysis } from './project-image-analysis';
@@ -68,9 +69,10 @@ function ImageLibrary({ projectId, client }: { projectId: string; client: Librar
     setSelected(item); setConfirm(false); setBusy(true); setStatus('');
     try {
       const blob = await client.readProjectImage(projectId, item.id, operation.signal);
+      const verified = await readProjectImageReference(blob, item, operation.signal);
       if (operation.signal.aborted || pending.current !== operation) return;
-      const next = URL.createObjectURL(blob); currentUrl.current = next; setUrl(next);
-    } catch { if (!operation.signal.aborted) setStatus('Could not open this image.'); }
+      const next = URL.createObjectURL(verified); currentUrl.current = next; setUrl(next);
+    } catch { if (!operation.signal.aborted) setStatus('Could not verify this saved image. Refresh the library and try again.'); }
     finally { if (pending.current === operation) { pending.current = null; setBusy(false); } }
   }
   async function remove() {
