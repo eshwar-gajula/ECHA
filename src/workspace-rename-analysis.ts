@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import ts from 'typescript-compiler';
+import { countIntroducedRenameDiagnostics, type RenameDiagnostic } from './workspace-rename-diagnostics.js';
 
 export type WorkspaceRenameEdit = { path: string; originalSha256: string; start: number; length: number; oldText: string; newText: string };
 export type WorkspaceRenamePreview = { edits: WorkspaceRenameEdit[]; diagnostics: { baselineErrors: number; resultingErrors: number; introducedErrors: number } };
@@ -70,31 +71,28 @@ export function analyzeWorkspaceRename(files: Readonly<Record<string, string>>, 
       if (previous.path === current.path && current.start + current.length > previous.start) throw new Error('WORKSPACE_RENAME_LIMIT');
     }
     // Compare errors on the captured project before and after the proposed
-    // edits. Match by file, code and message so shifted lines do not create
-    // spurious errors. Messages stay inside the worker and never enter output.
-    const diagnosticKeys = () => {
-      const keys = new Map<string, number>();
-      let count = 0;
+    // edits. Translate original offsets through the edits before matching.
+    // Messages stay inside the worker and never enter output.
+    const diagnostics = () => {
+      const errors: RenameDiagnostic[] = [];
       for (const name of sources.keys()) {
         for (const diagnostic of [...service.getSyntacticDiagnostics(name), ...service.getSemanticDiagnostics(name)]) {
           if (diagnostic.category !== ts.DiagnosticCategory.Error) continue;
-          if (++count > 1000) throw new Error('WORKSPACE_RENAME_LIMIT');
-          const key = createHash('sha256').update(JSON.stringify([name, diagnostic.code,
-            ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')])).digest('hex');
-          keys.set(key, (keys.get(key) ?? 0) + 1);
+          if (errors.length >= 1000) throw new Error('WORKSPACE_RENAME_LIMIT');
+          errors.push({ path: name.slice('/workspace/'.length), start: diagnostic.start ?? null, code: diagnostic.code,
+            message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n') });
         }
       }
-      return { keys, count };
+      return errors;
     };
-    const baseline = diagnosticKeys();
+    const baseline = diagnostics();
     for (const edit of edits) {
       const name = '/workspace/' + edit.path, source = sources.get(name)!;
       sources.set(name, source.slice(0, edit.start) + edit.newText + source.slice(edit.start + edit.length));
     }
     version++;
-    const resulting = diagnosticKeys();
-    let introducedErrors = 0;
-    for (const [key, count] of resulting.keys) introducedErrors += Math.max(0, count - (baseline.keys.get(key) ?? 0));
-    return { edits, diagnostics: { baselineErrors: baseline.count, resultingErrors: resulting.count, introducedErrors } };
+    const resulting = diagnostics();
+    const introducedErrors = countIntroducedRenameDiagnostics(baseline, resulting, edits);
+    return { edits, diagnostics: { baselineErrors: baseline.length, resultingErrors: resulting.length, introducedErrors } };
   } finally { service.dispose(); }
 }

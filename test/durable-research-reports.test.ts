@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +14,7 @@ import { DATABASE_SCHEMA_VERSION } from '../src/schema-version.js';
 import { projectExportSchema } from '../src/privacy-contracts.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-const token = 'durable-report-test-token-000000000000000';
+const credential = randomBytes(32).toString('hex');
 function fixture(store: Store) {
   const project = store.createProject('Research'), other = store.createProject('Other');
   const sources = new RemoteResearchStore(store);
@@ -29,10 +29,10 @@ test('durable reports enforce auth, revisions, review, privacy and immutable rec
   const store = new Store(':memory:');
   try {
     const { project, other, sources, entries } = fixture(store);
-    const api = createApi(store, token);
+    const api = createApi(store, credential);
     const base = `/v1/projects/${project.id}/research/reports`;
     const request = (path: string, method = 'GET', body?: unknown, auth = true) => api.request(path, {
-      method, headers: { ...(auth ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json',
+      method, headers: { ...(auth ? { authorization: `Bearer ${credential}` } : {}), 'content-type': 'application/json',
         ...(method === 'POST' && path === base ? { 'idempotency-key': 'create-transit' } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     });
@@ -62,7 +62,8 @@ test('durable reports enforce auth, revisions, review, privacy and immutable rec
     assert.equal((await request(item)).status, 200, 'historical receipt remains readable after source deletion');
     assert.equal(store.exportProject(project.id)?.researchReports.length, 1);
     store.setProjectPrivacyPolicy(project.id, 0, 'local-only');
-    for (const [path, method, body] of [[base, 'GET', undefined], [item, 'GET', undefined], [base, 'POST', { title: 'X', entries }],
+    assert.equal((await request(base)).status, 200, 'local metadata management remains available');
+    for (const [path, method, body] of [[item, 'GET', undefined], [base, 'POST', { title: 'X', entries }],
       [item, 'PUT', { expectedRevision: 3, title: 'X', entries }], [`${item}/finalize`, 'POST', { expectedRevision: 3 }]] as const) {
       assert.equal((await request(path, method, body)).status, 403);
     }
@@ -97,9 +98,9 @@ test('report deletion is project-scoped, revision guarded and removes whole immu
     const reviewed = entries.map((entry, i) => ({ ...entry, review: { key: second.report.entries[i]!.reviewKey, decision: 'accept' as const } }));
     await reports.update(project.id, second.id, 1, 'Final', reviewed);
     const final = await reports.finalize(project.id, second.id, 2);
-    const api = createApi(store, token);
+    const api = createApi(store, credential);
     const request = (projectId: string, id: string, body: unknown, auth = true) => api.request(`/v1/projects/${projectId}/research/reports/${id}`, {
-      method: 'DELETE', headers: { ...(auth ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json' }, body: JSON.stringify(body)
+      method: 'DELETE', headers: { ...(auth ? { authorization: `Bearer ${credential}` } : {}), 'content-type': 'application/json' }, body: JSON.stringify(body)
     });
     assert.equal((await request(project.id, draft.id, { expectedRevision: 1 }, false)).status, 401);
     assert.equal((await request(other.id, draft.id, { expectedRevision: 1 })).status, 404);
@@ -114,9 +115,9 @@ test('report deletion is project-scoped, revision guarded and removes whole immu
     assert.ok(Value.Check(durableResearchReportDeleteResponseSchema, await removed.json()));
     assert.equal((await request(project.id, draft.id, { expectedRevision: 1 })).status, 404);
     store.setProjectPrivacyPolicy(project.id, 0, 'local-only');
-    assert.equal((await request(project.id, final.id, { expectedRevision: final.revision })).status, 403);
-    store.setProjectPrivacyPolicy(project.id, 1, 'cloud-assisted');
+    assert.equal((await request(project.id, final.id, { expectedRevision: final.revision - 1 })).status, 409);
     assert.equal((await request(project.id, final.id, { expectedRevision: final.revision })).status, 200);
+    store.setProjectPrivacyPolicy(project.id, 1, 'cloud-assisted');
     assert.equal(reports.get(project.id, final.id), undefined);
     assert.deepEqual(store.exportProject(project.id)?.researchReports, []);
     assert.ok(sources.readReportSource(project.id, entries[0]!.citation.sourceId), 'deleting a report does not delete source snapshots');
@@ -128,10 +129,10 @@ test('create retries bind original content, survive edits and restart, and never
   let store = new Store(path);
   try {
     const { project, other, entries } = fixture(store);
-    let api = createApi(store, token);
+    let api = createApi(store, credential);
     const key = 'private-opaque-create-123456';
     const request = (projectId: string, body: unknown, idempotencyKey?: string) => api.request(`/v1/projects/${projectId}/research/reports`, {
-      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json',
+      method: 'POST', headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json',
         ...(idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }) }, body: JSON.stringify(body)
     });
     const body = { title: 'Transit', entries };
@@ -148,7 +149,7 @@ test('create retries bind original content, survive edits and restart, and never
     const reviewed = entries.map((entry, i) => ({ ...entry, review: { key: first.report.entries[i]!.reviewKey, decision: 'accept' as const } }));
     await reports.update(project.id, first.id, 1, 'Updated', reviewed);
     await reports.finalize(project.id, first.id, 2);
-    store.close(); store = new Store(path); api = createApi(store, token);
+    store.close(); store = new Store(path); api = createApi(store, credential);
     const replay = await request(project.id, body, key);
     assert.equal(replay.status, 200);
     const final: unknown = await replay.json(); assert.ok(Value.Check(durableResearchReportSchema, final));

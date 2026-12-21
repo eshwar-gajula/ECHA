@@ -39,6 +39,12 @@ export class DurableResearchReports {
     if (policy.privacy !== 'cloud-assisted') throw new Error('RESEARCH_PRIVACY_DENIED');
     return policy.revision;
   }
+
+  /** Metadata listing and deletion are local data-management operations.
+   * They remain available after cloud consent is withdrawn. */
+  private requireProject(projectId: string): void {
+    if (!this.store.getProjectPrivacyPolicy(projectId)) throw new Error('PROJECT_NOT_FOUND');
+  }
   private checkAuthorization(projectId: string, revision: number) {
     if (this.authorize(projectId) !== revision) throw new Error('RESEARCH_PRIVACY_DENIED');
   }
@@ -51,7 +57,7 @@ export class DurableResearchReports {
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
   list(projectId: string) {
-    this.authorize(projectId);
+    this.requireProject(projectId);
     return (this.store.db.prepare(`SELECT id,project_id AS projectId,title,revision,state,created_at AS createdAt,
       updated_at AS updatedAt,finalized_at AS finalizedAt FROM research_reports WHERE project_id=? ORDER BY updated_at DESC,id LIMIT 100`)
       .all(projectId) as Array<Omit<ResearchReportRecord, 'entries' | 'report' | 'receiptSha256'>>);
@@ -63,16 +69,20 @@ export class DurableResearchReports {
    * never edited. The revision guard prevents deleting a newer version. */
   delete(projectId: string, id: string, expectedRevision: number): { deleted: true } {
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision > 2147483647) throw new Error('INVALID_RESEARCH_REPORT');
-    return this.transaction(() => {
-      this.authorize(projectId);
+    const result = this.transaction(() => {
+      this.requireProject(projectId);
       const row = this.row(projectId, id);
       if (!row) throw new Error('RESEARCH_REPORT_NOT_FOUND');
       if (row.revision !== expectedRevision) throw new Error('RESEARCH_REPORT_CONFLICT');
       const result = this.store.db.prepare('DELETE FROM research_reports WHERE project_id=? AND id=? AND revision=?')
         .run(projectId, id, expectedRevision);
       if (Number(result.changes) !== 1) throw new Error('RESEARCH_REPORT_CONFLICT');
-      return { deleted: true };
+      return { deleted: true as const };
     });
+    // The deletion is already committed. Release stale WAL pages when possible;
+    // active readers and backups may still retain earlier copies.
+    try { this.store.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get(); } catch { /* Best effort. */ }
+    return result;
   }
   /** Used inside the project export read transaction. Local-only projects omit
    * remotely sourced reports until the user restores cloud-assisted access. */

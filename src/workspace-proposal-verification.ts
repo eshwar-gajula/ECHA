@@ -6,6 +6,7 @@ import { assertNewWorkspaceFile } from './workspace-create.js';
 import type { SourceDiagnostic, WorkspaceValidation } from './workspace-validation.js';
 import type { NativeWorkspaceAddon, NativeWorkspaceRoot } from './native-workspace.js';
 import type { WorkspaceDirectoryIdentity } from './workspace-boundary.js';
+import { introducedWorkspaceErrors } from './workspace-diagnostic-comparison.js';
 
 type Proposal = { id: string; path: string; operation: 'replace' | 'create'; oldContent: string; newContent: string;
   originalSha256: string; updatedSha256: string; state: string; expiresAt: string };
@@ -70,15 +71,7 @@ export async function verifyWorkspaceProposal(identity: WorkspaceDirectoryIdenti
     bounded.throwIfAborted();
     if (current.fingerprint !== snapshot.fingerprint) throw new Error('WORKSPACE_VALIDATION_CHANGED');
     if (baseline.truncated || result.truncated || result.build?.truncated) throw new Error('WORKSPACE_VALIDATION_INCOMPLETE');
-    const counts = new Map<string, number>();
-    const key = (d: SourceDiagnostic) => JSON.stringify([d.path, d.code, d.message]);
-    for (const d of baseline.diagnostics) if (d.severity === 'error') counts.set(key(d), (counts.get(key(d)) ?? 0) + 1);
-    const introduced: SourceDiagnostic[] = [];
-    for (const d of result.diagnostics) {
-      if (d.severity !== 'error') continue;
-      const n = counts.get(key(d)) ?? 0;
-      if (n) counts.set(key(d), n - 1); else introduced.push(d);
-    }
+    const introduced = introducedWorkspaceErrors(baseline.diagnostics, result.diagnostics, proposal.path, proposal.oldContent, proposal.newContent);
     // Compiler messages can contain source literals. Expose only locations and codes.
     const diagnostics = introduced.map(({ path, line, column, code }) => ({ path, line, column, code }));
     return { proposalId: proposal.id, originalSha256: proposal.originalSha256, updatedSha256: proposal.updatedSha256,
