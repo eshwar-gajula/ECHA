@@ -4,7 +4,7 @@ import { Value } from 'typebox/value';
 import { projectArtifactResponseSchema } from './artifacts.js';
 import type { Store } from './storage.js';
 
-const inputSchema = Type.Object({ kind: Type.Union([Type.Literal('chart'), Type.Literal('diagram')]),
+const inputSchema = Type.Object({ kind: Type.Union([Type.Literal('chart'), Type.Literal('diagram'), Type.Literal('document')]),
   data: Type.Unknown() }, { additionalProperties: false });
 
 export function createAuthoredArtifactApi(store: Store) {

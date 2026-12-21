@@ -18,6 +18,7 @@ import { ProjectImageLibrary } from './project-image-library';
 import { ArtifactChart } from './artifact-chart';
 import { ArtifactDiagram } from './artifact-diagram';
 import { LocalDatasetProfiler } from './local-dataset-profile';
+import { ArtifactDocumentCreate } from './artifact-document-create';
 
 type ApiClient = ReturnType<typeof createApi>;
 type ArtifactDraftBase = Pick<ProjectArtifact, 'projectId' | 'id' | 'version' | 'sha256' | 'content'>;
@@ -80,6 +81,15 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
     if (result.artifact.projectId !== project || result.artifact.conversationId !== null || result.artifact.sourceMessageId !== null)
       throw new Error('ECHA_ARTIFACT_SCOPE_INVALID');
     await queryClient.invalidateQueries({ queryKey: queryKeys.artifacts(project) });
+  }
+  async function createDocument(title: string, content: string, key: string, signal: AbortSignal): Promise<ProjectArtifact> {
+    if (!client || !projectId) throw new Error('ECHA_PROJECT_NOT_READY');
+    const { artifact } = await client.createAuthoredArtifact(projectId, 'document', { title, content }, key, signal);
+    if (artifact.projectId !== projectId || artifact.conversationId !== null || artifact.sourceMessageId !== null) {
+      throw new Error('ECHA_ARTIFACT_SCOPE_INVALID');
+    }
+    void queryClient.invalidateQueries({ queryKey: queryKeys.artifacts(projectId) });
+    return artifact;
   }
   const imageGenerationStatus = useQuery({
     queryKey: ['projects', projectId, 'local-image-generation-status'],
@@ -605,6 +615,11 @@ export function ArtifactsWorkspace({ client, projectId, initialArtifactId = null
       <div className="artifacts-header-badge"><FileText aria-hidden="true" /><span>{artifacts.length} {artifacts.length === 1 ? 'document' : 'documents'}</span></div>
     </header>
 
+    {projectId && client && <details className="artifact-image-tools">
+      <summary>Create a document</summary>
+      <ArtifactDocumentCreate key={projectId} projectId={projectId} create={createDocument}
+        onOpen={(item, trigger) => requestArtifactSwitch(item.id, trigger, item)} />
+    </details>}
     <details className="artifact-image-tools">
       <summary>Chart authoring</summary>
       <ArtifactChart projectId={projectId} onExport={client?.exportArtifactChart ?? null} onExportPng={client?.exportArtifactChartPng ?? null}

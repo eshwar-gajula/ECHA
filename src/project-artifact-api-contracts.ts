@@ -21,7 +21,11 @@ const body = (schema: object) => ({ required: true, content: { 'application/json
 const base = '/v1/projects/{projectId}/artifacts';
 export const createAuthoredArtifactSchema = Type.Union([
   Type.Object({ kind: Type.Literal('chart'), data: artifactChartSchema }, { additionalProperties: false }),
-  Type.Object({ kind: Type.Literal('diagram'), data: artifactDiagramSchema }, { additionalProperties: false })
+  Type.Object({ kind: Type.Literal('diagram'), data: artifactDiagramSchema }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('document'), data: Type.Object({
+    title: Type.String({ minLength: 1, maxLength: 60, description: 'Letters, numbers, spaces, periods, underscores and hyphens. No surrounding whitespace.' }),
+    content: Type.String({ minLength: 1, maxLength: 250000, description: 'Markdown body, up to 250000 UTF-8 bytes.' })
+  }, { additionalProperties: false }) }, { additionalProperties: false })
 ]);
 
 /** Merge with the gateway paths alongside the separate document-format exports. */
@@ -29,7 +33,7 @@ export const projectArtifactOpenApiPaths = {
   [base]: { parameters: params, get: { operationId: 'listProjectArtifacts', description: 'Lists up to 100 artifact metadata records without content.',
     responses: { 200: response('Bounded artifact metadata', projectArtifactListResponseSchema), ...errors } } },
   [`${base}/authored`]: { parameters: params, post: { operationId: 'createAuthoredProjectArtifact', parameters: [idempotency],
-    description: 'Creates an editable chart or diagram from validated data. Identical retries return the existing artifact.',
+    description: 'Creates an editable document, chart or diagram from validated data. Identical retries return the existing artifact.',
     requestBody: body(createAuthoredArtifactSchema), responses: {
       201: response('Created artifact', projectArtifactResponseSchema), 200: response('Replayed artifact', projectArtifactResponseSchema), ...errors } } },
   [`${base}/from-message`]: { parameters: params, post: { operationId: 'createProjectArtifactFromMessage', parameters: [idempotency],

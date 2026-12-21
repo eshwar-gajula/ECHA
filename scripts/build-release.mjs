@@ -9,6 +9,7 @@ import { observeReleaseSource, summarizeReleaseSource } from './release-source.m
 import { isSupportedReleaseNodeVersion } from './release-runtime-policy.mjs';
 import { inventoryRelease } from './release-inventory.mjs';
 import { digestReleaseFile } from './release-file-digest.mjs';
+import { configuredWindowsNativeEnvironment } from './windows-native-toolchain.mjs';
 export { inventoryRelease } from './release-inventory.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,8 +21,9 @@ export async function buildRelease(destination, options = {}) {
   await mkdir(output); // Never overwrite an existing release.
   const temporary = await mkdtemp(join(tmpdir(), 'echa-release-deploy-'));
   try {
+    const nativeEnvironment = configuredWindowsNativeEnvironment();
     const shellBuild = spawnSync('cargo', ['build', '--locked', '--release', '--manifest-path', join(root, 'native/desktop-shell/Cargo.toml')],
-      { cwd: root, stdio: 'inherit', windowsHide: true });
+      { cwd: root, stdio: 'inherit', windowsHide: true, env: nativeEnvironment });
     if (shellBuild.error || shellBuild.status !== 0) throw new Error('RELEASE_DESKTOP_SHELL_BUILD_FAILED');
     const pnpm = options.pnpm ?? process.env.npm_execpath;
     if (!pnpm || !/\.(?:exe|c?js|mjs)$/i.test(pnpm)) throw new Error('RUN_RELEASE_WITH_PNPM');

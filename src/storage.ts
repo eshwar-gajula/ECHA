@@ -4766,7 +4766,7 @@ export class Store {
     });
   }
 
-  createAuthoredProjectArtifact(projectId: string, kind: 'chart' | 'diagram', input: unknown, idempotencyKey: string):
+  createAuthoredProjectArtifact(projectId: string, kind: 'chart' | 'diagram' | 'document', input: unknown, idempotencyKey: string):
     { artifact: ProjectArtifact; created: boolean } | undefined {
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128) throw new Error('INVALID_IDEMPOTENCY_KEY');
     if (!this.getProject(projectId)) return undefined;

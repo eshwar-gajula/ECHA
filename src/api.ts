@@ -2979,7 +2979,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const artifact = store.getProjectArtifactVersion(projectId, artifactId, version);
     if (!artifact) return c.json({ error: 'PROJECT_ARTIFACT_VERSION_NOT_FOUND' }, 404);
     if (artifact.format !== 'markdown') return c.json({ error: 'PROJECT_ARTIFACT_FORMAT_UNSUPPORTED' }, 415);
-    const filename = /^echa-(response|chart|diagram)-([0-9a-f]{8})\.md$/u.exec(artifact.name);
+    const filename = /^echa-(response|chart|diagram|document)-([0-9a-f]{8})\.md$/u.exec(artifact.name);
     if (!filename || filename[2] !== artifact.id.slice(0, 8)) return c.json({ error: 'PROJECT_ARTIFACT_ID_INVALID' }, 500);
     const bytes = Buffer.from(artifact.content, 'utf8');
     c.header('content-type', 'text/markdown; charset=utf-8');

@@ -1172,7 +1172,7 @@ export function createApi(token: string) {
       request<{ artifact: ProjectArtifact }>(`/v1/projects/${encodeURIComponent(projectId)}/artifacts/from-message`, {
         method: 'POST', signal, headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ conversationId, messageId })
       }),
-    createAuthoredArtifact: (projectId: string, kind: 'chart' | 'diagram', data: unknown, idempotencyKey: string, signal?: AbortSignal) =>
+    createAuthoredArtifact: (projectId: string, kind: 'chart' | 'diagram' | 'document', data: unknown, idempotencyKey: string, signal?: AbortSignal) =>
       request<{ artifact: ProjectArtifact }>(`/v1/projects/${encodeURIComponent(projectId)}/artifacts/authored`, {
         method: 'POST', signal, headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ kind, data })
       }),
@@ -1206,7 +1206,7 @@ export function createApi(token: string) {
       }
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
       const disposition = response.headers.get('content-disposition') ?? '';
-      const fileName = /^attachment; filename="(echa-(?:response|chart|diagram)-[0-9a-f]{8}\.md)"$/u.exec(disposition)?.[1];
+      const fileName = /^attachment; filename="(echa-(?:response|chart|diagram|document)-[0-9a-f]{8}\.md)"$/u.exec(disposition)?.[1];
       const blob = await response.blob();
       if (mediaType !== 'text/markdown' || !fileName || blob.size < 1 || blob.size > MAX_PROJECT_ARTIFACT_BYTES) {
         throw new ApiError(502, 'PROJECT_ARTIFACT_DOWNLOAD_INVALID');
@@ -1230,7 +1230,7 @@ export function createApi(token: string) {
       }
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
       const disposition = response.headers.get('content-disposition') ?? '';
-      const match = /^attachment; filename="(echa-(?:response|chart|diagram)-([0-9a-f]{8})-v([1-9][0-9]{0,6})\.md)"$/u.exec(disposition);
+      const match = /^attachment; filename="(echa-(?:response|chart|diagram|document)-([0-9a-f]{8})-v([1-9][0-9]{0,6})\.md)"$/u.exec(disposition);
       const lengthHeader = response.headers.get('content-length');
       const length = lengthHeader && /^[1-9][0-9]*$/u.test(lengthHeader) ? Number(lengthHeader) : NaN;
       if (mediaType !== 'text/markdown' || !match || match[2] !== idPrefix || match[3] !== String(version) ||
