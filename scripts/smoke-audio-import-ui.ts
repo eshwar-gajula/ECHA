@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -51,6 +51,12 @@ try {
   browser = await launchIsolatedBrowser(executable);
   page = await createPage(browser.client, origin + '/');
   const client = browser.client, session = page.sessionId;
+  const downloads = join(directory, 'downloads'); await mkdir(downloads);
+  let downloadedName = '';
+  const unsubscribe = client.onEvent(event => {
+    if (event.method === 'Browser.downloadWillBegin') downloadedName = String(event.params?.suggestedFilename ?? '');
+  });
+  await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
   await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, session);
   const read = <T>(expression: string) => evaluate<T>(client, session, expression);
   async function until(expression: string, label: string) {
@@ -109,10 +115,22 @@ try {
   assert.equal(await read('document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]").duration'), .5);
   assert.equal(await read('window.__audioFixture.calls'), 0, 'Preview does not start transcription');
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
+  assert.equal(downloadedName, '', 'Preview does not download automatically');
+  await click('.audio-interval-download');
+  for (let i = 0; i < 200 && !downloadedName; i++) await delay(100);
+  assert.equal(downloadedName, 'echa-audio-interval.wav');
+  const downloadedPath = join(downloads, downloadedName);
+  for (let i = 0; i < 200 && !(await stat(downloadedPath).catch(() => null)); i++) await delay(100);
+  const clip = await readFile(downloadedPath);
+  assert.equal(clip.toString('ascii', 0, 4), 'RIFF'); assert.equal(clip.readUInt32LE(24), rate);
+  assert.equal(clip.readUInt32LE(40), rate); assert.equal(clip.length, 44 + rate);
+  assert.deepEqual(clip.subarray(44), wav.subarray(44 + rate / 2, 44 + rate * 1.5));
+  unsubscribe();
   await read(`(() => {const e=document.querySelector('.audio-import-range input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.2');
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await until('!document.querySelector("audio[aria-label=\\"Selected WAV interval preview\\"]")', 'stale interval removed');
+  assert.equal(await read('!!document.querySelector(".audio-interval-download")'), false, 'Changing range removes old download');
   await read(`(() => {const e=document.querySelector('.audio-import-range input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.25');
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
@@ -140,7 +158,7 @@ try {
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.deepEqual(mutations, []);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
-    deterministicTranscription: true, intervalPreview: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
+    deterministicTranscription: true, intervalPreview: true, explicitIntervalDownload: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
     scopeCleanup: true, audioUploads: 0, limitation: 'Real speech recognition and physical microphones were not tested.' }));
 } catch (error) { failure = error; }
 finally {

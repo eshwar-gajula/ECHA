@@ -23,6 +23,43 @@ test('authored source validates and safely encodes Markdown fences', () => {
   assert.throws(() => authoredArtifactMarkdown('diagram', { ...diagram, edges: [{ from: 'n1', to: 'missing' }] }));
 });
 
+test('saved artifacts follow source trash and become independent copies on permanent purge', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Artifacts'), other = store.createProject('Other');
+    const chat = store.createConversation(project.id, 'Private source');
+    const message = store.addMessage(project.id, chat.id, 'assistant', '# Saved answer');
+    const artifact = store.createProjectArtifactFromMessage(project.id, chat.id, message.id, 'save-source')!.artifact;
+    const independent = store.createAuthoredProjectArtifact(project.id, 'chart', chart, 'authored')?.artifact;
+    assert.ok(independent);
+    const version = store.saveProjectArtifactVersion(project.id, artifact.id, { content: '# Revised', expectedVersion: 1, expectedSha256: artifact.sha256 }, 'edit')!;
+    assert.equal(version.artifact.version, 2);
+    store.deleteConversation(project.id, chat.id);
+    assert.equal(store.getProjectArtifact(project.id, artifact.id), undefined);
+    assert.equal(store.getProjectArtifactVersion(project.id, artifact.id, 1), undefined);
+    assert.equal(store.listProjectArtifactVersions(project.id, artifact.id), undefined);
+    assert.equal(store.verifyProjectArtifactVersion(project.id, artifact.id, 1), undefined);
+    assert.equal(store.getProjectArtifact(project.id, independent.id)?.id, independent.id);
+    assert.equal(store.exportProject(project.id)?.artifacts.some(item => item.id === artifact.id), false);
+    assert.equal(exportProjectWorkspace(store, project.id, { sections: ['artifacts'] })?.artifacts?.some(item => item.id === artifact.id), false);
+    store.undeleteConversation(project.id, chat.id);
+    assert.equal(store.getProjectArtifact(project.id, artifact.id)?.version, 2);
+    store.deleteConversation(project.id, chat.id);
+    assert.equal(store.permanentlyDeleteConversation(project.id, chat.id, chat.id), 'purged');
+    const detached = store.getProjectArtifact(project.id, artifact.id)!;
+    assert.equal(detached.conversationId, null);
+    assert.equal(detached.sourceMessageId, null);
+    assert.equal(detached.content, '# Revised');
+    assert.equal(store.getProjectArtifactVersion(project.id, artifact.id, 1)?.content, '# Saved answer');
+    assert.equal(store.exportProject(project.id)?.artifacts.some(item => item.id === artifact.id), true);
+    const event = store.events(project.id).find(item => item.type === 'artifact.created' && (item.payload as { id?: string }).id === artifact.id);
+    assert.ok(event);
+    assert.ok(!JSON.stringify(event.payload).includes(chat.id));
+    assert.ok(!JSON.stringify(event.payload).includes(message.id));
+    assert.equal(store.getProjectArtifact(other.id, artifact.id), undefined);
+  } finally { store.close(); }
+});
+
 test('authored artifact API saves, replays, versions, verifies and exports within project scope', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'echa-authored-artifact-'));
   const store = new Store(join(directory, 'store.db')), token = randomBytes(32).toString('hex');

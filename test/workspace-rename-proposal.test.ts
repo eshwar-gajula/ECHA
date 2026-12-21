@@ -46,3 +46,22 @@ test('native rename preparation binds exact file and snapshot hashes, without wr
     } finally { capability.close?.(); }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('native rename proposal rejects compiler errors introduced by a rename', { skip: !addon }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-rename-diagnostics-'));
+  const source = 'export function f(value: number) { return value; }';
+  writeFileSync(join(root, 'model.ts'), source);
+  const signal = new AbortController().signal;
+  try {
+    const identity = await captureWorkspaceDirectoryIdentity(root); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    try {
+      const anchor = { path: 'model.ts', line: 1, column: 19, newName: 'eval' };
+      const preview = await previewWorkspaceRename(identity, capability, addon!, anchor, signal);
+      assert.equal(preview.diagnostics.introducedErrors, 1);
+      await assert.rejects(prepareRenameProposal(identity, capability, addon!, { ...anchor, symbolPath: anchor.path,
+        expectedSha256: createHash('sha256').update(source).digest('hex'), sourceFingerprint: preview.sourceFingerprint }, signal), /WORKSPACE_RENAME_DIAGNOSTICS/u);
+      assert.equal(readFileSync(join(root, 'model.ts'), 'utf8'), source);
+    } finally { capability.close?.(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

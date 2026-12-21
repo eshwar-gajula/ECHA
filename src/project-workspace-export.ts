@@ -8,6 +8,7 @@ import { getProjectExecutionSettings } from './project-execution-settings.js';
 import { getProjectRepositoryBinding } from './project-repository-binding.js';
 import { listProjectAttachments, projectAttachmentMetadataSchema } from './project-attachment-list.js';
 import { projectImageAssetSchema } from './project-image-asset-contracts.js';
+import { visibleArtifactSource } from './artifact-source-lifecycle.js';
 
 export const WORKSPACE_EXPORT_SECTIONS = ['instructions', 'conversations', 'artifacts', 'personalAgents', 'personalAgentMemory', 'tasks', 'memories', 'knowledge', 'settings', 'history', 'attachments', 'imageAssets'] as const;
 export type WorkspaceExportSection = typeof WORKSPACE_EXPORT_SECTIONS[number];
@@ -105,8 +106,7 @@ export function exportProjectWorkspace(store: Pick<Store, 'db' | 'getProject' | 
       } else if (section === 'artifacts') {
         result.artifacts = read(section, `SELECT a.id,a.conversation_id AS conversationId,a.name,a.format,a.media_type AS mediaType,
           a.byte_length AS byteLength,a.sha256,a.current_version AS version,a.created_at AS createdAt,a.updated_at AS updatedAt
-          FROM project_artifacts a LEFT JOIN conversations c ON c.id=a.conversation_id AND c.project_id=a.project_id
-          WHERE a.project_id=? AND (a.conversation_id IS NULL OR (c.is_temporary=0 AND c.deleted_at IS NULL))
+          FROM project_artifacts a WHERE a.project_id=? AND ${visibleArtifactSource('a')}
           ORDER BY a.updated_at DESC,a.id DESC LIMIT ?`, ['name']);
       } else if (section === 'imageAssets') {
         const images = read(section, `SELECT id,project_id AS projectId,title,width,height,length(bytes) AS byteLength,sha256,created_at AS createdAt

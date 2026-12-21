@@ -3,7 +3,7 @@ import { posix } from 'node:path';
 import ts from 'typescript-compiler';
 
 export type WorkspaceRenameEdit = { path: string; originalSha256: string; start: number; length: number; oldText: string; newText: string };
-export type WorkspaceRenamePreview = { edits: WorkspaceRenameEdit[] };
+export type WorkspaceRenamePreview = { edits: WorkspaceRenameEdit[]; diagnostics: { baselineErrors: number; resultingErrors: number; introducedErrors: number } };
 
 export function validRenameIdentifier(name: unknown): name is string {
   if (typeof name !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/u.test(name)) return false;
@@ -19,9 +19,10 @@ export function analyzeWorkspaceRename(files: Readonly<Record<string, string>>, 
   const normalize = (path: string) => posix.normalize(path.replaceAll('\\', '/'));
   const options: import('typescript-compiler').CompilerOptions = { target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve,
-    allowJs: true, noLib: true, types: [] };
+    allowJs: true, noLib: true, types: [], strict: true, checkJs: true };
+  let version = 0;
   const host: import('typescript-compiler').LanguageServiceHost = {
-    getCompilationSettings: () => options, getScriptFileNames: () => [...sources.keys()], getScriptVersion: () => '1',
+    getCompilationSettings: () => options, getScriptFileNames: () => [...sources.keys()], getScriptVersion: () => String(version),
     getScriptSnapshot: path => { const text = sources.get(normalize(path)); return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text); },
     getCurrentDirectory: () => '/workspace', getDefaultLibFileName: () => '/unavailable-lib.d.ts',
     fileExists: path => sources.has(normalize(path)), readFile: path => sources.get(normalize(path)),
@@ -68,6 +69,32 @@ export function analyzeWorkspaceRename(files: Readonly<Record<string, string>>, 
       const previous = edits[i - 1]!, current = edits[i]!;
       if (previous.path === current.path && current.start + current.length > previous.start) throw new Error('WORKSPACE_RENAME_LIMIT');
     }
-    return { edits };
+    // Compare errors on the captured project before and after the proposed
+    // edits. Match by file, code and message so shifted lines do not create
+    // spurious errors. Messages stay inside the worker and never enter output.
+    const diagnosticKeys = () => {
+      const keys = new Map<string, number>();
+      let count = 0;
+      for (const name of sources.keys()) {
+        for (const diagnostic of [...service.getSyntacticDiagnostics(name), ...service.getSemanticDiagnostics(name)]) {
+          if (diagnostic.category !== ts.DiagnosticCategory.Error) continue;
+          if (++count > 1000) throw new Error('WORKSPACE_RENAME_LIMIT');
+          const key = createHash('sha256').update(JSON.stringify([name, diagnostic.code,
+            ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')])).digest('hex');
+          keys.set(key, (keys.get(key) ?? 0) + 1);
+        }
+      }
+      return { keys, count };
+    };
+    const baseline = diagnosticKeys();
+    for (const edit of edits) {
+      const name = '/workspace/' + edit.path, source = sources.get(name)!;
+      sources.set(name, source.slice(0, edit.start) + edit.newText + source.slice(edit.start + edit.length));
+    }
+    version++;
+    const resulting = diagnosticKeys();
+    let introducedErrors = 0;
+    for (const [key, count] of resulting.keys) introducedErrors += Math.max(0, count - (baseline.keys.get(key) ?? 0));
+    return { edits, diagnostics: { baselineErrors: baseline.count, resultingErrors: resulting.count, introducedErrors } };
   } finally { service.dispose(); }
 }

@@ -1208,7 +1208,7 @@ export class Harness {
                 patchArgs = { path: prepared.path, expectedSha256: prepared.expectedSha256, content: prepared.content };
               } catch (error) {
                 const code = error instanceof Error ? error.message : '';
-                if (!['PATCH_PRECONDITION_FAILED', 'WORKSPACE_RENAME_CHANGED', 'WORKSPACE_RENAME_INCOMPLETE', 'WORKSPACE_RENAME_COLLISION',
+                if (!['PATCH_PRECONDITION_FAILED', 'WORKSPACE_RENAME_CHANGED', 'WORKSPACE_RENAME_INCOMPLETE', 'WORKSPACE_RENAME_COLLISION', 'WORKSPACE_RENAME_DIAGNOSTICS',
                   'WORKSPACE_RENAME_TARGET_NOT_FOUND', 'WORKSPACE_RENAME_LIMIT'].includes(code)) throw error;
                 context.push({ role: 'tool', content: JSON.stringify({ tool: mapped.id, error: code,
                   instruction: 'The rename preview is no longer valid for this file. Obtain a fresh preview and review its hashes before proposing again. No file was changed.' }) });

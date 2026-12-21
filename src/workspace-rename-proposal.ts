@@ -27,6 +27,7 @@ export async function prepareRenameProposal(identity: WorkspaceDirectoryIdentity
     path: input.symbolPath, line: input.line, column: input.column, newName: input.newName
   }, signal);
   if (preview.sourceFingerprint !== input.sourceFingerprint) throw new Error('PATCH_PRECONDITION_FAILED');
+  if (preview.diagnostics.introducedErrors > 0) throw new Error('WORKSPACE_RENAME_DIAGNOSTICS');
   const edits = preview.edits.filter(edit => edit.path === input.path);
   if (!edits.length || edits.some(edit => edit.originalSha256 !== input.expectedSha256)) throw new Error('PATCH_PRECONDITION_FAILED');
   const file = await readWorkspaceFile(identity, capability, addon, input.path, signal);

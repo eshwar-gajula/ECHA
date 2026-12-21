@@ -14,3 +14,5 @@
 .audio-import-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .audio-import-review textarea { width: 100%; min-height: 6rem; padding: .6rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--background); color: var(--foreground); }
 .audio-transcription-import :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.audio-interval-download { color: var(--foreground); font-size: .85rem; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+.audio-interval-download:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

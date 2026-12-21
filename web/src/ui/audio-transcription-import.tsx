@@ -183,12 +183,14 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
           onChange={event => { clearIntervalPreview(); setDuration(event.target.value); setConsent(false); setTranscript(''); }} /></label>
         {!range && <p role="alert">Enter a valid start and a duration from 0.25 to 60 seconds.</p>}
         <Button variant="outline" disabled={!file || !range || intervalBusy} onClick={() => void previewInterval()}>Preview selected interval</Button>
-        {intervalPreview && <audio ref={intervalAudio} src={intervalPreview} controls preload="metadata" aria-label="Selected WAV interval preview"
+        {intervalPreview && <><audio ref={intervalAudio} src={intervalPreview} controls preload="metadata" aria-label="Selected WAV interval preview"
           onPlay={event => localSpeechPlayback.start(event.currentTarget)} onPause={event => localSpeechPlayback.stopped(event.currentTarget)}
           onEnded={event => localSpeechPlayback.stopped(event.currentTarget)} onError={() => {
             if (intervalOwner.current() !== intervalPreview) return;
             clearIntervalPreview(); setError('This audio interval could not be played.');
-          }} />}
+          }} />
+          <a className="audio-interval-download" href={intervalPreview} download="echa-audio-interval.wav">Download selected interval (WAV)</a>
+        </>}
       </div>}
       <label className="audio-import-consent"><input type="checkbox" data-audio-consent checked={consent}
         disabled={!file || (useRange && !range)}

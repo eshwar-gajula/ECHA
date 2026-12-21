@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { DATABASE_SCHEMA_VERSION } from './schema-version.js';
 import { migrateAuthoredArtifacts } from './authored-artifact-migration.js';
+import { detachPurgedArtifactSources, scrubArtifactSourceEvents, visibleArtifactSource } from './artifact-source-lifecycle.js';
 import { authoredArtifactMarkdown } from './authored-artifact-content.js';
 import type { ModelProvenance } from './model-provenance.js';
 import { projectRepositoryBindingMigration } from './project-repository-binding.js';
@@ -2285,14 +2286,12 @@ export class Store {
           ORDER BY t.created_at,t.id`],
         ['artifacts', `SELECT a.id,a.name,a.format,a.media_type AS mediaType,a.byte_length AS byteLength,a.sha256,
           a.current_version AS version,CASE WHEN length(a.content)<=${MAX_PROJECT_EXPORT_BYTES} THEN CAST(a.content AS TEXT) END AS content,
-          a.created_at AS createdAt,a.updated_at AS updatedAt FROM project_artifacts a WHERE a.project_id=?
-          AND (a.conversation_id IS NULL OR EXISTS(SELECT 1 FROM conversations c WHERE c.id=a.conversation_id AND c.project_id=a.project_id
-            AND c.is_temporary=0 AND c.deleted_at IS NULL)) ORDER BY a.created_at,a.id`],
+      a.created_at AS createdAt,a.updated_at AS updatedAt FROM project_artifacts a WHERE a.project_id=?
+          AND ${visibleArtifactSource('a')} ORDER BY a.created_at,a.id`],
         ['artifactVersions', `SELECT v.artifact_id AS artifactId,v.version,v.base_version AS baseVersion,v.base_sha256 AS baseSha256,
           v.byte_length AS byteLength,v.sha256,CASE WHEN length(v.content)<=${MAX_PROJECT_EXPORT_BYTES} THEN CAST(v.content AS TEXT) END AS content,
           v.created_at AS createdAt FROM project_artifact_versions v JOIN project_artifacts a ON a.id=v.artifact_id AND a.project_id=v.project_id
-          LEFT JOIN conversations c ON c.id=a.conversation_id AND c.project_id=a.project_id
-          WHERE v.project_id=? AND (a.conversation_id IS NULL OR (c.is_temporary=0 AND c.deleted_at IS NULL)) ORDER BY v.artifact_id,v.version`],
+          WHERE v.project_id=? AND ${visibleArtifactSource('a')} ORDER BY v.artifact_id,v.version`],
         ['knowledgeSources', `SELECT CAST(id AS TEXT) AS sourceId,sha256,byte_length AS byteLength,
           modified_at AS modifiedAt,indexed_at AS indexedAt FROM knowledge_documents WHERE project_id=? ORDER BY id`],
         ['personalAgents', `SELECT id,name,goal,personality,instructions,privacy,state,created_at AS createdAt,updated_at AS updatedAt
@@ -4522,6 +4521,7 @@ export class Store {
         this.db.prepare("UPDATE memory_capture_jobs SET status='skipped',reason='conversation-deleted',updated_at=? WHERE project_id=? AND conversation_id=? AND status IN ('queued','processing')")
           .run(now, projectId, id);
         this.scrubConversationEvents(projectId, id);
+        scrubArtifactSourceEvents(this.db, projectId, id);
         this.removeAutomaticMemoriesForConversation(id);
         this.event(projectId, 'conversation.deleted', { id });
       }
@@ -4660,6 +4660,7 @@ export class Store {
   private purgeConversationData(projectId: string, id: string): void {
     // Deleting the conversation would cascade the link while retaining the task's copied objective.
     if (this.hasConversationTasks(projectId, id)) throw new Error('CONVERSATION_HAS_LINKED_TASKS');
+    detachPurgedArtifactSources(this.db, projectId, id);
     this.scrubConversationEvents(projectId, id);
     this.removeAutomaticMemoriesForConversation(id);
     this.db.prepare('DELETE FROM memory_capture_jobs WHERE project_id=? AND conversation_id=?').run(projectId, id);
@@ -4827,7 +4828,7 @@ export class Store {
     const boundedLimit = Math.max(1, Math.min(Number.isSafeInteger(limit) ? limit : 50, 100));
     const artifacts = this.db.prepare(`SELECT id,project_id AS projectId,conversation_id AS conversationId,
       source_message_id AS sourceMessageId,name,format,media_type AS mediaType,byte_length AS byteLength,
-      sha256,current_version AS version,created_at AS createdAt,updated_at AS updatedAt FROM project_artifacts WHERE project_id=?
+      sha256,current_version AS version,created_at AS createdAt,updated_at AS updatedAt FROM project_artifacts WHERE project_id=? AND ${visibleArtifactSource('project_artifacts')}
       ORDER BY updated_at DESC,id DESC LIMIT ?`).all(projectId, boundedLimit + 1) as ProjectArtifactListItem[];
     return { artifacts: artifacts.slice(0, boundedLimit), truncated: artifacts.length > boundedLimit };
   }
@@ -4836,13 +4837,13 @@ export class Store {
     const row = this.db.prepare(`SELECT id,project_id AS projectId,conversation_id AS conversationId,
       source_message_id AS sourceMessageId,name,format,media_type AS mediaType,byte_length AS byteLength,
       sha256,current_version AS version,created_at AS createdAt,updated_at AS updatedAt,content AS contentBytes FROM project_artifacts
-      WHERE project_id=? AND id=?`).get(projectId, artifactId) as ProjectArtifactStorageRow | undefined;
+      WHERE project_id=? AND id=? AND ${visibleArtifactSource('project_artifacts')}`).get(projectId, artifactId) as ProjectArtifactStorageRow | undefined;
     return row ? mapProjectArtifactRow(row) : undefined;
   }
 
   listProjectArtifactVersions(projectId: string, artifactId: string, limit = 50):
     { versions: ProjectArtifactVersionMetadata[]; truncated: boolean } | undefined {
-    if (!this.db.prepare('SELECT 1 FROM project_artifacts WHERE project_id=? AND id=?').get(projectId, artifactId)) return undefined;
+    if (!this.db.prepare(`SELECT 1 FROM project_artifacts WHERE project_id=? AND id=? AND ${visibleArtifactSource('project_artifacts')}`).get(projectId, artifactId)) return undefined;
     const boundedLimit = Math.max(1, Math.min(Number.isSafeInteger(limit) ? limit : 50, 100));
     const versions = this.db.prepare(`SELECT version,byte_length AS byteLength,sha256,created_at AS createdAt
       FROM project_artifact_versions WHERE project_id=? AND artifact_id=? ORDER BY version DESC LIMIT ?`)
@@ -4856,7 +4857,7 @@ export class Store {
       v.byte_length AS byteLength,v.sha256,v.version,a.created_at AS createdAt,v.created_at AS updatedAt,
       v.content AS contentBytes FROM project_artifact_versions v JOIN project_artifacts a
       ON a.project_id=v.project_id AND a.id=v.artifact_id
-      WHERE v.project_id=? AND v.artifact_id=? AND v.version=?`)
+      WHERE v.project_id=? AND v.artifact_id=? AND v.version=? AND ${visibleArtifactSource('a')}`)
       .get(projectId, artifactId, version) as ProjectArtifactStorageRow | undefined;
     return row ? mapProjectArtifactRow(row) : undefined;
   }
@@ -4872,7 +4873,7 @@ export class Store {
         h.sha256 AS currentSha256,h.byte_length AS currentBytes FROM project_artifact_versions v JOIN project_artifacts a
         ON a.project_id=v.project_id AND a.id=v.artifact_id
         LEFT JOIN project_artifact_versions h ON h.project_id=a.project_id AND h.artifact_id=a.id AND h.version=a.current_version
-        WHERE v.project_id=? AND v.artifact_id=? AND v.version=?`).get(projectId, artifactId, version) as {
+        WHERE v.project_id=? AND v.artifact_id=? AND v.version=? AND ${visibleArtifactSource('a')}`).get(projectId, artifactId, version) as {
           expectedBytes: number; expectedSha256: string; bytes: Uint8Array | null; baseVersion: number; baseSha256: string;
           currentVersion: number; headSha256: string; headBytes: number; headContent: Uint8Array | null;
           currentSha256: string | null; currentBytes: number | null;
@@ -4903,8 +4904,9 @@ export class Store {
   }
 
   getLatestArtifactVerification(projectId: string, artifactId: string, version: number): ArtifactVerification | undefined {
-    const row = this.db.prepare(`SELECT receipt FROM artifact_verifications WHERE project_id=? AND artifact_id=? AND version=?
-      ORDER BY checked_at DESC,rowid DESC LIMIT 1`).get(projectId, artifactId, version) as { receipt: string } | undefined;
+    const row = this.db.prepare(`SELECT v.receipt FROM artifact_verifications v JOIN project_artifacts a ON a.project_id=v.project_id AND a.id=v.artifact_id
+      WHERE v.project_id=? AND v.artifact_id=? AND v.version=? AND ${visibleArtifactSource('a')}
+      ORDER BY v.checked_at DESC,v.rowid DESC LIMIT 1`).get(projectId, artifactId, version) as { receipt: string } | undefined;
     return row ? JSON.parse(row.receipt) as ArtifactVerification : undefined;
   }
 
@@ -4954,7 +4956,8 @@ export class Store {
     return this.transaction(() => {
       const row = this.db.prepare(`SELECT id,project_id AS projectId,conversation_id AS conversationId,
         source_message_id AS sourceMessageId,name,format,media_type AS mediaType,byte_length AS byteLength,
-        sha256,current_version AS version,created_at AS createdAt,updated_at AS updatedAt FROM project_artifacts WHERE project_id=? AND id=?`)
+        sha256,current_version AS version,created_at AS createdAt,updated_at AS updatedAt FROM project_artifacts
+        WHERE project_id=? AND id=? AND ${visibleArtifactSource('project_artifacts')}`)
         .get(projectId, artifactId) as ProjectArtifactListItem | undefined;
       if (!row) return undefined;
       this.db.prepare('DELETE FROM project_artifacts WHERE project_id=? AND id=?').run(projectId, artifactId);

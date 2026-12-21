@@ -30,8 +30,17 @@ test('rename preview resolves imports, preserves aliases and shadowing, and bind
   }
   assert.equal(updated['model.ts'], 'export const quantity = 3;\nexport function total() { return quantity; }');
   assert.equal(updated['use.ts'], 'import { quantity as value } from "./model.js";\nexport const result = value;\nfunction nested(amount: number) { return amount; }');
+  assert.equal(preview.diagnostics.introducedErrors, 0);
   assert.throws(() => analyzeWorkspaceRename(files, { ...input, newName: 'result' }), /RENAME_COLLISION/u);
   assert.throws(() => analyzeWorkspaceRename(files, { ...input, column: 1 }), /TARGET_NOT_FOUND/u);
+});
+
+test('rename preview reports newly introduced compiler errors while accounting for existing errors', () => {
+  const source = 'export function f(value: number) { return value; }\nconst broken: number = "wrong";';
+  const result = analyzeWorkspaceRename({ 'a.ts': source }, { path: 'a.ts', line: 1, column: 19, newName: 'eval' });
+  assert.equal(result.diagnostics.baselineErrors, 1);
+  assert.equal(result.diagnostics.introducedErrors, 1);
+  assert.equal(result.diagnostics.resultingErrors, 2);
 });
 
 test('rename validation rejects reserved or malformed identifiers and restricts specialists', () => {
