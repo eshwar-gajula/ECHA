@@ -21,6 +21,7 @@ import { projectImageAssetOpenApiPaths } from './project-image-assets-api.js';
 import { projectImageAnalysisOpenApiPaths } from './project-image-analysis-api.js';
 import { projectEventOpenApiPaths, projectEventCursorSchema, parseProjectEventCursor } from './project-event-contracts.js';
 import { workspaceGitOpenApiPaths } from './workspace-git-contracts.js';
+import { workspaceProposalVerificationOpenApiPaths } from './workspace-proposal-verification-api.js';
 import { workspaceExecutionOpenApiPaths } from './workspace-execution-contracts.js';
 import { workspaceInspectionOpenApiPaths, workspaceBrowserPathSchema, workspaceBrowserDirectoryPage, workspaceBrowserFile, workspaceBrowserSearch } from './workspace-inspection-contracts.js';
 import { projectModelPreferenceSchema, projectModelPreferenceRequestSchema } from './project-model-preferences.js';
@@ -606,6 +607,7 @@ export function generateGatewayOpenApi() {
       ...workspaceInspectionOpenApiPaths,
       ...workspaceExecutionOpenApiPaths,
       ...workspaceGitOpenApiPaths,
+      ...workspaceProposalVerificationOpenApiPaths,
       ...workspacePatchOpenApiPaths,
       ...taskFollowUpOpenApiPaths(taskResponseSchema),
       ...documentOpenApiPaths,

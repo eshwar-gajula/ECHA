@@ -125,7 +125,6 @@ try {
   assert.equal(clip.toString('ascii', 0, 4), 'RIFF'); assert.equal(clip.readUInt32LE(24), rate);
   assert.equal(clip.readUInt32LE(40), rate); assert.equal(clip.length, 44 + rate);
   assert.deepEqual(clip.subarray(44), wav.subarray(44 + rate / 2, 44 + rate * 1.5));
-  unsubscribe();
   await read(`(() => {const e=document.querySelector('.audio-import-range input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.2');
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
@@ -142,6 +141,15 @@ try {
   await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
   await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
   await client.send('Input.insertText', { text: 'Reviewed audio text' }, session);
+  downloadedName = '';
+  await button('Download reviewed transcript (TXT)');
+  for (let i = 0; i < 200 && !downloadedName; i++) await delay(100);
+  assert.equal(downloadedName, 'echa-reviewed-transcript.txt');
+  const transcriptPath = join(downloads, downloadedName);
+  for (let i = 0; i < 200 && !(await stat(transcriptPath).catch(() => null)); i++) await delay(100);
+  assert.equal(await readFile(transcriptPath, 'utf8'), 'Reviewed audio text');
+  unsubscribe();
+  assert.equal(await read('document.querySelector("#message-draft").value'), '', 'Export does not add or send the transcript');
   await button('Add transcript to draft');
   await until('document.querySelector("#message-draft").value === "Reviewed audio text"', 'draft updated');
   assert.deepEqual(mutations, []);
@@ -158,7 +166,7 @@ try {
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.deepEqual(mutations, []);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
-    deterministicTranscription: true, intervalPreview: true, explicitIntervalDownload: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
+    deterministicTranscription: true, intervalPreview: true, explicitIntervalDownload: true, reviewedTextDownload: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
     scopeCleanup: true, audioUploads: 0, limitation: 'Real speech recognition and physical microphones were not tested.' }));
 } catch (error) { failure = error; }
 finally {

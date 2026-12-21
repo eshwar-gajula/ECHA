@@ -6,12 +6,13 @@ import type { SourceDiagnostic, WorkspaceBuildOutput } from './workspace-validat
 
 // The compiler sees only the captured workspace sources and its own standard libraries.
 // No project configuration, plugins, scripts or filesystem paths are executed.
-const { files, emit } = workerData as { files: Record<string, string>; emit: boolean };
+const { files, emit, includeJavaScript = false } = workerData as { files: Record<string, string>; emit: boolean; includeJavaScript?: boolean };
 const sources = new Map<string, string>(Object.entries(files).map(([name, text]) => ['/workspace/' + name, text]));
 const options: import('typescript-compiler').CompilerOptions = {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve,
-  strict: true, noEmit: !emit, noEmitOnError: true, rootDir: '/workspace', outDir: '/workspace-output', skipLibCheck: true, types: []
+  strict: true, noEmit: !emit, noEmitOnError: true, rootDir: '/workspace', outDir: '/workspace-output', skipLibCheck: true, types: [],
+  ...(includeJavaScript ? { allowJs: true, checkJs: true } : {})
 };
 const libraryDirectory = dirname(ts.getDefaultLibFilePath(options));
 const normalize = (path: string) => posix.normalize(path.replaceAll('\\', '/'));

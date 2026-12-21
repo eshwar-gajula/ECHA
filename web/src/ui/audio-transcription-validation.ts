@@ -23,3 +23,10 @@ export function reviewedAudioTranscript(text: string): string | null {
   return value && value.length <= MAX_IMPORTED_TRANSCRIPT &&
     !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value) ? value : null;
 }
+
+/** Build a UTF-8 export from the exact reviewed text, rejecting malformed Unicode. */
+export function audioTranscriptExport(text: string): Blob | null {
+  const reviewed = reviewedAudioTranscript(text);
+  if (!reviewed || /[\uD800-\uDFFF]/u.test(reviewed)) return null;
+  return new Blob([reviewed], { type: 'text/plain;charset=utf-8' });
+}

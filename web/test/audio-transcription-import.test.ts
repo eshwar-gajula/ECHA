@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_LOCAL_WAV_BYTES } from '../src/voice/local-wav.js';
-import { audioImportRange, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from '../src/ui/audio-transcription-validation.js';
+import { audioImportRange, audioTranscriptExport, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from '../src/ui/audio-transcription-validation.js';
 
 test('audio interval controls accept bounded decimal seconds only', () => {
   assert.deepEqual(audioImportRange('61.125', '0.25'), { startSeconds: 61.125, durationSeconds: .25 });
@@ -26,4 +26,12 @@ test('reviewed transcript is bounded, trimmed and rejects control characters', (
   assert.equal(reviewedAudioTranscript('x'.repeat(MAX_IMPORTED_TRANSCRIPT))?.length, MAX_IMPORTED_TRANSCRIPT);
   for (const value of [' ', 'x'.repeat(MAX_IMPORTED_TRANSCRIPT + 1), 'Hello\0world', '\u001b[31m'])
     assert.equal(reviewedAudioTranscript(value), null);
+});
+
+test('transcript export contains reviewed UTF-8 text and rejects malformed Unicode or invalid input', async () => {
+  const blob = audioTranscriptExport('  Reviewed café 🎙\nsecond line  ');
+  assert.ok(blob); assert.equal(blob.type, 'text/plain;charset=utf-8');
+  assert.equal(await blob.text(), 'Reviewed café 🎙\nsecond line');
+  for (const value of ['', 'bad\0text', '\uD800', '\uDC00', 'x'.repeat(MAX_IMPORTED_TRANSCRIPT + 1)])
+    assert.equal(audioTranscriptExport(value), null);
 });

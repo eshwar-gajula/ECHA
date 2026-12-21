@@ -22,6 +22,7 @@ import { DurableResearchReports } from './durable-research-reports.js';
 import { saveNotificationLocalReceipt } from './notification-local-receipt.js';
 import { normalizeChatHistory } from './chat-history-boundary.js';
 import { ChatStreamJournal, chatRunIdPattern } from './chat-stream-journal.js';
+import { ConversationRequestLeases } from './conversation-request-leases.js';
 import { cleanNotificationLocalReceipt, listOrphanNotificationReceipts } from './notification-receipt-cleanup.js';
 import { createConversationAttachmentSchema, createConversationSchema, createMessageSchema, createPersonalAgentSchema, createPersonalAgentScheduleSchema, createProjectSchema,
   createSandboxHtmlAppSchema, editUserMessageSchema, generateGatewayOpenApi, isCreateTask, isEffectReview, isTaskTransition, isTaskVerification,
@@ -132,6 +133,7 @@ import { Type } from 'typebox';
 import { lintEvidence, testEvidence, validationEvidence } from './workspace-evidence.js';
 import { readWorkspaceGitDiff } from './workspace-git-diff.js';
 import { createWorkspaceGitApi } from './workspace-git-api.js';
+import { createWorkspaceProposalVerificationApi } from './workspace-proposal-verification-api.js';
 import { createGitHubConnectorApi } from './github-connector-api.js';
 import { GitHubConnector } from './github-connector.js';
 import { createGoogleCalendarConnectorApi } from './google-calendar-connector-api.js';
@@ -330,15 +332,16 @@ type ConversationChatScope = { projectId: string; conversation: Conversation };
 type ConversationChatScopeResult = { scope: ConversationChatScope | null } | { error: string; status: number };
 
 function releaseChatStream(stream: ReadableStream<Uint8Array>, release: () => void,
-  finish: (outcome: DiagnosticOutcome) => void = () => {}): ReadableStream<Uint8Array> {
+  finish: (outcome: DiagnosticOutcome) => void = () => {}, check: () => void = () => {}): ReadableStream<Uint8Array> {
   const reader = stream.getReader();
   return new ReadableStream({
     async pull(controller) {
       try {
         const result = await reader.read();
+        check();
         if (result.done) { finish('ok'); release(); controller.close(); }
         else controller.enqueue(result.value);
-      } catch (error) { finish(error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed'); release(); controller.error(error); }
+      } catch (error) { void reader.cancel(error).catch(() => {}); finish(error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed'); release(); controller.error(error); }
     },
     async cancel(reason) {
       try { await reader.cancel(reason); } finally { finish('cancelled'); release(); }
@@ -833,6 +836,11 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   registry?.setCapabilityHistory?.((providerId, modelId, privacy, binding) =>
     modelCapabilityDiagnostics.routingEvidence(providerId, modelId, privacy, binding), () => modelCapabilityDiagnostics.hasRecords());
   const cloudChatRequests = new Map<string, Set<AbortController>>();
+  const conversationRequests = new ConversationRequestLeases((projectId, conversationId) => {
+    const conversation = store.getConversation(projectId, conversationId);
+    return Boolean(conversation && !conversation.deletedAt && !conversation.archivedAt &&
+      (!conversation.expiresAt || Date.parse(conversation.expiresAt) > Date.now()));
+  });
   const cloudChatLease = (projectId: string | undefined, parent: AbortSignal) => {
     if (!projectId) return { signal: parent, release: () => {} };
     const controller = new AbortController();
@@ -845,13 +853,28 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const release = () => {
       parent.removeEventListener('abort', abort);
       requests.delete(controller);
-      if (!requests.size) cloudChatRequests.delete(projectId);
+      if (!requests.size && cloudChatRequests.get(projectId) === requests) cloudChatRequests.delete(projectId);
     };
     return { signal: controller.signal, release };
   };
   const mcpProjectLease = (projectId: string, transport: 'http' | 'stdio', parent: AbortSignal) => {
     if (transport === 'http' && store.getProjectPrivacyPolicy(projectId)?.privacy !== 'cloud-assisted') return null;
     return cloudChatLease(transport === 'http' ? projectId : undefined, parent);
+  };
+  const directChatLease = (scope: ConversationChatScope | null, privacy: 'local-only' | 'cloud-assisted', parent: AbortSignal) => {
+    const cloud = cloudChatLease(privacy === 'cloud-assisted' ? scope?.projectId : undefined, parent);
+    const conversation = conversationRequests.acquire(scope ? { projectId: scope.projectId, conversationId: scope.conversation.id } : null, cloud.signal);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      conversation.signal.removeEventListener('abort', release);
+      conversation.release();
+      cloud.release();
+    };
+    if (conversation.signal.aborted) release();
+    else conversation.signal.addEventListener('abort', release, { once: true });
+    return { signal: conversation.signal, release, check: conversation.check };
   };
   const mcpSubscriptions = createMcpSubscriptionApi(store, mcpProjectLease);
   const sandboxHtmlApps = new EphemeralSandboxHtmlApps();
@@ -866,7 +889,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   const calendarConnectorApi = createGoogleCalendarConnectorApi(store, calendarConnector);
   const windowsUia = windowsUiaService ?? new WindowsUiaService(undefined, undefined, undefined,
     event => store.recordWindowsUiaActionEvent(event.projectId, event.action, event.outcome));
-  app.dispose = async () => { chatJournal.dispose(); projectEventStreams.close(); terminalAdmission.close(); knowledgeRefresh.dispose(); diagnostics.setEnabled(false); for (const requests of cloudChatRequests.values()) for (const controller of requests) controller.abort(); cloudChatRequests.clear(); supervisorRuns?.dispose(); memoryPipeline.dispose(); backgroundDaemonManager?.dispose(); for (const id of terminalSessions.keys()) retireTerminalSession(id); sandboxHtmlApps.dispose(); browserDownloadVault.dispose(); windowsUia.dispose(); gitHubConnectorApi.dispose(); calendarConnectorApi.dispose(); await mcpSubscriptions.dispose(); await knowledgeRefresh.close(); };
+  app.dispose = async () => { conversationRequests.dispose(); chatJournal.dispose(); projectEventStreams.close(); terminalAdmission.close(); knowledgeRefresh.dispose(); diagnostics.setEnabled(false); for (const requests of cloudChatRequests.values()) for (const controller of requests) controller.abort(); cloudChatRequests.clear(); supervisorRuns?.dispose(); memoryPipeline.dispose(); backgroundDaemonManager?.dispose(); for (const id of terminalSessions.keys()) retireTerminalSession(id); sandboxHtmlApps.dispose(); browserDownloadVault.dispose(); windowsUia.dispose(); gitHubConnectorApi.dispose(); calendarConnectorApi.dispose(); await mcpSubscriptions.dispose(); await knowledgeRefresh.close(); };
   app.use('/v1/*', async (c, next) => {
     if (c.req.path === '/v1/system/diagnostics' || c.req.path.startsWith('/v1/system/diagnostics/') ||
         /^\/v1\/projects\/[^/]+\/tasks\/[^/]+\/diagnostics$/u.test(c.req.path)) {
@@ -905,6 +928,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     return limit(c, next);
   });
   app.route('/', createWorkspaceGitApi(store, (projectId, taskId) => openTaskWorkspace(harness, store, projectId, taskId)));
+  app.route('/', createWorkspaceProposalVerificationApi(store, (projectId, taskId) => openTaskWorkspace(harness, store, projectId, taskId)));
   app.route('/', createMcpContentApi(store, mcpProjectLease));
   app.route('/', createOpenAIRealtimeApi(store));
   app.route('/', mcpSubscriptions.app);
@@ -2617,7 +2641,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     }
     const responseFormat = 'responseFormat' in body ? body.responseFormat : undefined;
     if (responseFormat !== undefined && !isChatResponseFormatInput(responseFormat)) return c.json({ error: 'INVALID_RESPONSE_FORMAT' }, 400);
-    const lease = cloudChatLease(privacy === 'cloud-assisted' ? scoped.scope?.projectId : undefined, c.req.raw.signal);
+    const lease = directChatLease(scoped.scope, privacy, c.req.raw.signal);
     try {
       const projectRoute = scoped.scope && !requestedModel && !requestedProvider
         ? getProjectModelPreference(store.db, scoped.scope.projectId)?.route ?? undefined : undefined;
@@ -2630,7 +2654,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
         attachmentResolution.attachments, privacy, undefined, undefined, lease.signal, responseFormat === undefined && reasoningEffort === undefined);
       const baseMessages = await composeChatMessages(store, inputMessages, scoped.scope, attachmentResolution.attachments, Boolean(vision), semanticMemory, lease.signal);
       const knowledge = await retrieveChatKnowledge(store, baseMessages.messages, scoped.scope, lease.signal, conversationMode === 'research', semanticKnowledge, privacy === 'cloud-assisted', inputMessages);
-      lease.signal.throwIfAborted();
+      lease.check();
       if (conversationMode === 'research' && knowledge.labels.size === 0) return c.json({ error: 'RESEARCH_EVIDENCE_UNAVAILABLE' }, 422);
       const chatMessages = conversationModeMessages(baseMessages.refresh(knowledge.messages), conversationMode);
       let provenance: ModelProvenance | undefined;
@@ -2639,11 +2663,12 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
         ? registry.chatWithVision(privacy, chatMessages, vision.images, vision.modelId, vision.providerId, lease.signal)
         : registry.chat(privacy, chatMessages, effectiveModel, effectiveProvider, lease.signal, responseFormat,
           reasoningEffort as ReasoningEffort | undefined, projectRoute, route => { provenance = route; }), lease.signal);
-      lease.signal.throwIfAborted();
+      lease.check();
       const normalized = normalizeChatCompletion(result, knowledge.labels);
       const receipt = issueCitationReceipt(citationReceipts, scoped.scope, normalized.content, normalized.citations, provenance);
       return c.json({ ...normalized.response, modelProvenance: provenance ?? null, citations: normalized.citations, citationReceipt: receipt });
     } catch (error) {
+      if (lease.signal.aborted && lease.signal.reason instanceof Error && lease.signal.reason.message === 'CONVERSATION_READONLY') return c.json({ error: 'CONVERSATION_READONLY' }, 409);
       const code = error instanceof Error ? error.message : 'MODEL_ERROR';
       if (code === 'NO_AVAILABLE_MODEL' || code === 'MODEL_UNAVAILABLE_OR_FORBIDDEN') return c.json({ error: code }, 503);
       if (code === 'LOCAL_VISION_UNAVAILABLE') return c.json({ error: code }, 503);
@@ -2817,7 +2842,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       return c.json({ error: 'INVALID_REASONING_EFFORT' }, 400);
     }
     if ('responseFormat' in body) return c.json({ error: 'STRUCTURED_OUTPUT_NOT_SUPPORTED_FOR_STREAM' }, 400);
-    const lease = cloudChatLease(privacy === 'cloud-assisted' ? scoped.scope?.projectId : undefined, c.req.raw.signal);
+    const lease = directChatLease(scoped.scope, privacy, c.req.raw.signal);
     return diagnostics.withTrace(async () => {
     const finishDiagnosticStream = diagnostics.startSpan('chat.stream');
     try {
@@ -2832,7 +2857,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
         attachmentResolution.attachments, privacy, undefined, undefined, lease.signal, reasoningEffort === undefined);
       const baseMessages = await composeChatMessages(store, inputMessages, scoped.scope, attachmentResolution.attachments, Boolean(vision), semanticMemory, lease.signal);
       const knowledge = await retrieveChatKnowledge(store, baseMessages.messages, scoped.scope, lease.signal, conversationMode === 'research', semanticKnowledge, privacy === 'cloud-assisted', inputMessages);
-      lease.signal.throwIfAborted();
+      lease.check();
       if (conversationMode === 'research' && knowledge.labels.size === 0) { finishDiagnosticStream('blocked'); lease.release(); return c.json({ error: 'RESEARCH_EVIDENCE_UNAVAILABLE' }, 422); }
       const chatMessages = conversationModeMessages(baseMessages.refresh(knowledge.messages), conversationMode);
       let provenance: ModelProvenance | undefined;
@@ -2841,16 +2866,18 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
         ? await registry.streamChatWithVision(privacy, chatMessages, vision.images, vision.modelId, vision.providerId, lease.signal)
         : await registry.streamChat(privacy, chatMessages, effectiveModel, lease.signal, effectiveProvider,
           reasoningEffort as ReasoningEffort | undefined, projectRoute, route => { provenance = route; });
+      try { lease.check(); } catch (error) { void upstream.body?.cancel(error).catch(() => {}); throw error; }
       if (!upstream.body) { finishDiagnosticStream('failed'); lease.release(); return c.json({ error: 'PROVIDER_FAILED' }, 502); }
       const bodyStream = transformCitationSseStream(upstream.body, knowledge.labels,
         (content, citations) => makeCitationEvent(citationReceipts, scoped.scope, content, citations, provenance), lease.signal);
-      return new Response(releaseChatStream(bodyStream, lease.release, finishDiagnosticStream), {
+      return new Response(releaseChatStream(bodyStream, lease.release, finishDiagnosticStream, lease.check), {
         status: 200,
         headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-store', 'x-content-type-options': 'nosniff' }
       });
     } catch (error) {
       finishDiagnosticStream(lease.signal.aborted ? 'cancelled' : 'failed');
       lease.release();
+      if (lease.signal.aborted && lease.signal.reason instanceof Error && lease.signal.reason.message === 'CONVERSATION_READONLY') return c.json({ error: 'CONVERSATION_READONLY' }, 409);
       const code = error instanceof Error ? error.message : 'MODEL_ERROR';
       if (code === 'NO_AVAILABLE_MODEL' || code === 'MODEL_UNAVAILABLE_OR_FORBIDDEN') return c.json({ error: code }, 503);
       if (code === 'LOCAL_VISION_UNAVAILABLE') return c.json({ error: code }, 503);
@@ -3236,6 +3263,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const { projectId, conversationId } = c.req.param();
     const result = store.deleteConversation(projectId, conversationId);
     if (!result) return c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404);
+    conversationRequests.cancel(projectId, conversationId);
     chatJournal.abortRemovedRuns();
     if (result.purged) return c.body(null, 204);
     return c.json(result.conversation);
@@ -3278,6 +3306,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const { projectId, conversationId } = c.req.param();
     try {
       const conversation = store.setConversationArchived(projectId, conversationId, true);
+      if (conversation) conversationRequests.cancel(projectId, conversationId);
       return conversation ? c.json(conversation) : c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404);
     } catch (error) {
       if (error instanceof Error && ['CONVERSATION_DELETED', 'TEMPORARY_CONVERSATION_READONLY'].includes(error.message)) return c.json({ error: error.message }, 409);

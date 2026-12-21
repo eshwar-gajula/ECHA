@@ -3,7 +3,7 @@ import { LOCAL_SPEECH_SAMPLE_RATE } from '../voice/audio';
 import { createLocalSpeechRecognizer } from '../voice/local-speech';
 import { normalizeLocalWav, selectLocalWavPreview } from '../voice/local-wav';
 import { Button } from './button';
-import { audioImportRange, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from './audio-transcription-validation';
+import { audioImportRange, audioTranscriptExport, isLocalWavFile, MAX_IMPORTED_TRANSCRIPT, reviewedAudioTranscript } from './audio-transcription-validation';
 import { createLocalAudioPreview } from './local-audio-preview';
 import { watchCapturePageVisibility } from './media-capture-session';
 import { localSpeechPlayback } from '../voice/speech-playback';
@@ -42,6 +42,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   const [transcript, setTranscript] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const exports = useRef(new Map<string, number>());
   const available = Boolean(scopeId && apiToken.length >= 32 && !disabled);
 
   useEffect(() => {
@@ -49,6 +50,8 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
       if (audio.current) { localSpeechPlayback.stopped(audio.current); audio.current.pause(); audio.current.removeAttribute('src'); audio.current.load(); }
       if (intervalAudio.current) { localSpeechPlayback.stopped(intervalAudio.current); intervalAudio.current.pause(); intervalAudio.current.removeAttribute('src'); intervalAudio.current.load(); }
       intervalOperation.current?.abort(); intervalOperation.current = null; intervalOwner.clear();
+      for (const [url, timer] of exports.current) { window.clearTimeout(timer); URL.revokeObjectURL(url); }
+      exports.current.clear();
       previewOwner.clear();
       session.current?.controller.abort(); session.current?.recognizer.dispose(); session.current = null;
     }
@@ -155,6 +158,21 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     }
   }
   const reviewed = reviewedAudioTranscript(transcript);
+  function downloadTranscript() {
+    if (!available) return;
+    const blob = audioTranscriptExport(transcript);
+    if (!blob) { setError('This transcript contains invalid text and cannot be exported.'); return; }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = 'echa-reviewed-transcript.txt'; link.hidden = true;
+    document.body.appendChild(link);
+    try { link.click(); } finally {
+      link.remove();
+      const timer = window.setTimeout(() => { URL.revokeObjectURL(url); exports.current.delete(url); }, 30_000);
+      exports.current.set(url, timer);
+    }
+    setStatus('Reviewed transcript download prepared locally.');
+  }
   return <section className="audio-transcription-import" aria-labelledby={id + '-title'}>
     <h3 id={id + '-title'}>Transcribe a WAV file</h3>
     <p>Import a 16-bit PCM WAV and transcribe up to 60 seconds at a time. Audio stays in this browser. The local service may supply the pinned speech model.</p>
@@ -207,6 +225,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
       <label htmlFor={id + '-transcript'}>Review transcript</label>
       <textarea id={id + '-transcript'} value={transcript} maxLength={MAX_IMPORTED_TRANSCRIPT}
         aria-invalid={!reviewed} onChange={event => setTranscript(event.target.value)} />
+      <Button variant="outline" disabled={!available || !reviewed} onClick={downloadTranscript}>Download reviewed transcript (TXT)</Button>
       <Button disabled={!available || !reviewed} onClick={() => {
         if (!available || !reviewed) return;
         onTranscript(reviewed); clear(); setStatus('Transcript added to your draft.');
