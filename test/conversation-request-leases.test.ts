@@ -104,3 +104,27 @@ test('a direct response rechecks scope after deletion outside this gateway', asy
     assert.ok(!(await response.text()).includes('private answer'));
   } finally { await app.dispose(); store.close(); }
 });
+
+test('an external archive and restore invalidates an in-flight response', async () => {
+  const store = new Store(':memory:');
+  const project = store.createProject('External archive');
+  const conversation = store.createConversation(project.id, 'External');
+  let finish: (() => void) | undefined;
+  const registry = { chat: async () => new Promise(resolve => {
+    finish = () => resolve({ choices: [{ message: { role: 'assistant', content: 'private answer' } }] });
+  }) } as unknown as ModelRegistry;
+  const token = randomUUID();
+  const app = createApi(store, token, registry);
+  try {
+    const pending = app.request('/v1/chat', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ projectId: project.id, conversationId: conversation.id, messages: [{ role: 'user', content: 'Question' }] }) });
+    for (let i = 0; i < 100 && !finish; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(finish);
+    store.setConversationArchived(project.id, conversation.id, true);
+    store.setConversationArchived(project.id, conversation.id, false);
+    finish();
+    const response = await pending;
+    assert.equal(response.status, 409);
+    assert.ok(!(await response.text()).includes('private answer'));
+  } finally { await app.dispose(); store.close(); }
+});

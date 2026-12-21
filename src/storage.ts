@@ -8,6 +8,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { DATABASE_SCHEMA_VERSION } from './schema-version.js';
+import { isForgottenMemoryCandidate, memoryEventSequence, migrateMemoryForgetting, rememberForgottenFamily } from './memory-forgetting.js';
 import { migrateAuthoredArtifacts } from './authored-artifact-migration.js';
 import { detachPurgedArtifactSources, scrubArtifactSourceEvents, visibleArtifactSource } from './artifact-source-lifecycle.js';
 import { authoredArtifactMarkdown } from './authored-artifact-content.js';
@@ -1974,6 +1975,9 @@ export class Store {
     if (Number(this.db.prepare('PRAGMA user_version').get()?.user_version) === 90) {
       this.transaction(() => this.db.exec(`CREATE INDEX IF NOT EXISTS agent_assignments_activity_order
         ON agent_assignments(project_id,created_at DESC,id DESC); PRAGMA user_version=91;`));
+    }
+    if (Number(this.db.prepare('PRAGMA user_version').get()?.user_version) === 91) {
+      this.transaction(() => migrateMemoryForgetting(this.db));
     }
   }
 
@@ -3967,8 +3971,8 @@ export class Store {
 
   completeMemoryCaptureJob(jobId: string, candidates: MemoryCaptureCandidate[], skippedReason?: string): void {
     this.transaction(() => {
-      const job = this.db.prepare(`SELECT id,project_id AS projectId,conversation_id AS conversationId,message_id AS messageId,status
-        FROM memory_capture_jobs WHERE id=?`).get(jobId) as (MemoryCaptureJob & { status: string }) | undefined;
+      const job = this.db.prepare(`SELECT id,project_id AS projectId,conversation_id AS conversationId,message_id AS messageId,status,source_sequence AS sourceSequence
+        FROM memory_capture_jobs WHERE id=?`).get(jobId) as (MemoryCaptureJob & { status: string; sourceSequence: number }) | undefined;
       if (!job || job.status !== 'processing') throw new Error('MEMORY_JOB_STATE_CONFLICT');
       const settings = this.getMemorySettings(job.projectId);
       const sourceAvailable = Boolean(this.db.prepare(`SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id
@@ -3985,6 +3989,9 @@ export class Store {
         if (!candidate.content.trim() || candidate.content.length > 500 || !candidate.key.trim() || candidate.key.length > 128 ||
             !['preference', 'project', 'decision', 'fact'].includes(candidate.type) || !Number.isFinite(candidate.confidence) ||
             candidate.confidence < 0.5 || candidate.confidence > 1) throw new Error('INVALID_MEMORY_CANDIDATE');
+        // A queued message must not recreate a family the user has since forgotten.
+        // New messages have a later sequence and can establish a new preference.
+        if (isForgottenMemoryCandidate(this.db, job.projectId, candidate.type, candidate.key, job.sourceSequence)) continue;
         const key = `${candidate.type}:${candidate.key}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
@@ -4011,12 +4018,13 @@ export class Store {
         }
         this.event(job.projectId, 'memory.created', { id, source: `automatic:${candidate.type}`, confidence: candidate.confidence });
       }
-      const status = validCandidates.length ? 'processed' : 'skipped';
+      const status = seenKeys.size ? 'processed' : 'skipped';
+      const finalReason = reason ?? (validCandidates.length && !seenKeys.size ? 'forgotten' : 'no-eligible-memory');
       const result = this.db.prepare(`UPDATE memory_capture_jobs SET status=?,reason=?,updated_at=? WHERE id=? AND status='processing'`)
-        .run(status, status === 'skipped' ? reason ?? 'no-eligible-memory' : null, now, job.id);
+        .run(status, status === 'skipped' ? finalReason : null, now, job.id);
       if (Number(result.changes) !== 1) throw new Error('MEMORY_JOB_STATE_CONFLICT');
       this.event(job.projectId, 'memory.capture-finished', { jobId, messageId: job.messageId, status, captured: seenKeys.size,
-        reason: status === 'skipped' ? reason ?? 'no-eligible-memory' : undefined });
+        reason: status === 'skipped' ? finalReason : undefined });
     });
   }
 
@@ -4194,6 +4202,7 @@ export class Store {
     const deleted = this.transaction(() => {
       const memory = this.db.prepare('SELECT normalized_key,memory_type FROM memories WHERE project_id=? AND id=?').get(projectId, id) as { normalized_key: string; memory_type: MemoryType } | undefined;
       if (!memory) return false;
+      if (memory.normalized_key) rememberForgottenFamily(this.db, projectId, memory.memory_type, memory.normalized_key);
       if (memory.normalized_key) this.scrubMemoryEvents(projectId, 'normalized_key=? AND memory_type=?', memory.normalized_key, memory.memory_type);
       else this.scrubMemoryEvents(projectId, 'id=?', id);
       const result = memory.normalized_key
@@ -5088,8 +5097,8 @@ export class Store {
     const eligibleForMemory = conversation && !conversation.isTemporary && conversation.deletedAt === null &&
       (!conversation.expiresAt || Date.parse(conversation.expiresAt) > Date.now());
     if (role === 'user' && eligibleForMemory && this.getMemorySettings(projectId)?.autoCaptureEnabled) {
-      const queued = this.db.prepare(`INSERT OR IGNORE INTO memory_capture_jobs(id,project_id,conversation_id,message_id,status,attempts,reason,created_at,updated_at)
-        VALUES(?,?,?,?,'queued',0,NULL,?,?)`).run(randomUUID(), projectId, conversationId, message.id, message.createdAt, message.createdAt);
+      const queued = this.db.prepare(`INSERT OR IGNORE INTO memory_capture_jobs(id,project_id,conversation_id,message_id,status,attempts,reason,created_at,updated_at,source_sequence)
+        VALUES(?,?,?,?,'queued',0,NULL,?,?,?)`).run(randomUUID(), projectId, conversationId, message.id, message.createdAt, message.createdAt, memoryEventSequence(this.db));
       if (Number(queued.changes) === 1) this.event(projectId, 'memory.capture-queued', { conversationId, messageId: message.id });
     }
     return { message, created: true };

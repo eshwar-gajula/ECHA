@@ -299,6 +299,9 @@ export type WorkspaceBrowserFile = { path: string; text: string; sha256: string;
 export type WorkspaceBrowserSearch = { matches: Array<{ path: string; line: number; excerpt: string }>;
   filesScanned: number; bytesScanned: number; truncated: boolean };
 export type WorkspacePatchProposal = { id: string; originalSha256: string; updatedSha256: string };
+export type WorkspaceProposalVerification = { proposalId: string; originalSha256: string; updatedSha256: string; sourceFingerprint: string;
+  filesChecked: number; baselineErrors: number; resultingErrors: number; introducedErrors: number; buildSucceeded: boolean;
+  diagnostics: Array<{ path: string | null; line: number | null; column: number | null; code: number }>; mode: 'bounded-typescript-overlay' };
 export type Privacy = 'local-only' | 'cloud-assisted';
 export type TaskExecutionEngine = 'native' | 'codex-app-server';
 export type BrowserFormAction = {
@@ -1792,6 +1795,7 @@ export function createApi(token: string) {
     verifyTask: (projectId: string, taskId: string, evidence: string, claims: Array<{ kind: 'workspace.readText'; path: string; sha256: string }>, assignmentDecision?: 'accept' | 'reject', manualReviewDecision?: 'accept' | 'reject', workspaceEvidenceIds?: string[], workspaceReview?: WorkspaceReviewAcknowledgment) => request<Task>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/verify`, { method: 'POST', body: JSON.stringify({ evidence, claims, ...(assignmentDecision ? { assignmentDecision } : {}), ...(manualReviewDecision ? { manualReviewDecision } : {}), ...(workspaceEvidenceIds ? { workspaceEvidenceIds } : {}), ...(workspaceReview ? { workspaceReview } : {}) }) }),
     approveWorkspaceWrite: (projectId: string, taskId: string, path: string, originalSha256: string, updatedSha256: string) => request<{ approvalId: string }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/approvals/workspace-write`, { method: 'POST', body: JSON.stringify({ path, originalSha256, updatedSha256 }) }),
     patchProposal: (projectId: string, proposalId: string) => request<{ id: string; taskId: string; path: string; operation: 'replace' | 'create'; oldContent: string; newContent: string; originalSha256: string; updatedSha256: string; expiresAt: string; state: 'pending' | 'approved'; grantExpiresAt: string | null }>(`/v1/projects/${encodeURIComponent(projectId)}/patch-proposals/${encodeURIComponent(proposalId)}`),
+    verifyPatchProposal: (projectId: string, proposalId: string, signal?: AbortSignal) => request<WorkspaceProposalVerification>(`/v1/projects/${encodeURIComponent(projectId)}/patch-proposals/${encodeURIComponent(proposalId)}/verify`, { method: 'POST', ...(signal ? { signal } : {}) }),
     taskPatchProposals: (projectId: string, taskId: string, cursor?: string) => request<{ items: Array<{ id: string; path: string; originalSha256: string; updatedSha256: string; createdAt: string; expiresAt: string; state: 'pending' | 'approved' | 'applying' | 'rolling-back'; grantExpiresAt: string | null }>; nextCursor: string | null }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/patch-proposals${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
     workspaceDirectory: (projectId: string, taskId: string, path: string, signal?: AbortSignal) => {
       const query = new URLSearchParams({ path });

@@ -11,7 +11,9 @@ import { LocalInferenceCoordinator } from '../src/local-inference-coordinator.js
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'echa-inference-'));
   const path = join(dir, 'leases.sqlite');
-  const options = { databasePath: path, leaseMs: 600, waitTimeoutMs: 1500, pollMs: 10 };
+  // Ordinary ownership tests must survive heavily loaded Windows CI scheduling.
+  // Expiry-specific tests set their own short leases explicitly.
+  const options = { databasePath: path, leaseMs: 30_000, waitTimeoutMs: 15_000, pollMs: 10 };
   return { path, options, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -77,6 +79,8 @@ test('resource capacity disagreement fails closed and close aborts active and wa
     assert.equal(lease.signal.aborted, true);
     await assert.rejects(waiting, /CLOSED/);
     await assert.rejects(a.acquire('model'), /CLOSED/);
+    const raw = new DatabaseSync(f.path);
+    try { raw.exec('UPDATE inference_leases SET expires_ms=0'); } finally { raw.close(); }
     const replacement = await c.acquire('model');
     replacement.release();
   } finally { a.close(); b.close(); c.close(); f.cleanup(); }
@@ -96,19 +100,30 @@ test('closing an owner retains its slot until expiry while provider cancellation
     // A late release cannot use the closed connection to remove the slot.
     lease.release();
     await assert.rejects(contender.acquire('model'), /TIMEOUT/);
-    await new Promise(resolve => setTimeout(resolve, 650));
-    const replacement = await contender.acquire('model');
-    replacement.assertOwned(); replacement.release();
+    // Simulate the passage of the lease deadline without relying on CI timing.
+    raw.exec('UPDATE inference_leases SET expires_ms=0');
+    // Wait for the persisted lease to expire using a longer acquisition budget.
+    const replacementOwner = new LocalInferenceCoordinator(f.options);
+    try {
+      const replacement = await replacementOwner.acquire('model');
+      replacement.assertOwned(); replacement.release();
+    } finally { replacementOwner.close(); }
   } finally { raw.close(); owner.close(); contender.close(); f.cleanup(); }
 });
 
 test('renewal keeps a live lease while ownership loss aborts automatically', async () => {
   const f = fixture();
-  const a = new LocalInferenceCoordinator(f.options);
+  const a = new LocalInferenceCoordinator({ ...f.options, leaseMs: 3000 });
   const raw = new DatabaseSync(f.path);
   try {
     const lease = await a.acquire('model');
-    await new Promise(resolve => setTimeout(resolve, 750));
+    // Wait for a database-confirmed renewal rather than assuming a timer ran.
+    const initial = (raw.prepare('SELECT expires_ms FROM inference_leases').get() as { expires_ms: number }).expires_ms;
+    const deadline = Date.now() + 5000;
+    while ((raw.prepare('SELECT expires_ms FROM inference_leases').get() as { expires_ms: number }).expires_ms <= initial) {
+      if (Date.now() >= deadline) throw new Error('Lease did not renew');
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
     lease.assertOwned();
     raw.exec('UPDATE inference_leases SET expires_ms=0');
     await once(lease.signal, 'abort', { signal: AbortSignal.timeout(2000) });
@@ -139,7 +154,7 @@ test('temporary SQLite locks are retried without extending an unproven lease', a
 
 test('a lock lasting beyond the confirmed expiry aborts the lease', async () => {
   const f = fixture();
-  const a = new LocalInferenceCoordinator(f.options);
+  const a = new LocalInferenceCoordinator({ ...f.options, leaseMs: 600 });
   const raw = new DatabaseSync(f.path);
   let locked = false;
   try {
@@ -170,16 +185,20 @@ test('invalid resources and options are rejected without creating leases', async
 });
 
 function worker(path: string, mode: string) {
-  return spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/inference-coordinator-worker.ts', path, mode],
+  const child = spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/inference-coordinator-worker.ts', path, mode],
     { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  return child;
 }
 function workerMessage(child: ReturnType<typeof worker>, stream: 'stdout' | 'stderr', expected: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    let output = '';
+    let output = '', diagnostics = '';
+    const onDiagnostic = (data: Buffer) => { diagnostics = (diagnostics + data.toString()).slice(-2000); };
+    child.stderr.on('data', onDiagnostic);
     const timer = setTimeout(() => finish(new Error(`Worker did not report ${expected} before the deadline`)), 30_000);
     const finish = (error?: Error) => {
       clearTimeout(timer);
       child[stream].removeListener('data', onData);
+      child.stderr.removeListener('data', onDiagnostic);
       child.removeListener('close', onExit);
       child.removeListener('error', onError);
       if (error) reject(error); else resolve();
@@ -188,7 +207,8 @@ function workerMessage(child: ReturnType<typeof worker>, stream: 'stdout' | 'std
       output = (output + data.toString()).slice(-4096);
       if (output.split(/\r?\n/u).includes(expected)) finish();
     };
-    const onExit = () => finish(new Error(`Worker exited before reporting ${expected}`));
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      finish(new Error(`Worker exited before reporting ${expected} (code ${code}, signal ${signal}): ${diagnostics}`));
     const onError = (error: Error) => finish(error);
     child[stream].on('data', onData);
     child.once('close', onExit);

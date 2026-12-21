@@ -1,10 +1,12 @@
 /** Tracks direct chat requests so removing a conversation also stops its provider work. */
 export class ConversationRequestLeases {
   private readonly requests = new Map<string, Set<AbortController>>();
+  private readonly generations = new WeakMap<AbortController, string>();
   private readonly timer: ReturnType<typeof setInterval>;
   private disposed = false;
 
-  constructor(private readonly isWritable: (projectId: string, conversationId: string) => boolean, intervalMs = 1000) {
+  constructor(private readonly isWritable: (projectId: string, conversationId: string) => boolean, intervalMs = 1000,
+    private readonly generation: (projectId: string, conversationId: string) => string = () => '') {
     this.timer = setInterval(() => this.reconcile(), intervalMs);
     this.timer.unref();
   }
@@ -15,6 +17,7 @@ export class ConversationRequestLeases {
     if (!scope) return { signal: parent, release: () => {}, check: () => parent.throwIfAborted() };
     const key = this.key(scope.projectId, scope.conversationId);
     const controller = new AbortController();
+    this.generations.set(controller, this.generation(scope.projectId, scope.conversationId));
     const requests = this.requests.get(key) ?? new Set<AbortController>();
     requests.add(controller);
     this.requests.set(key, requests);
@@ -29,7 +32,8 @@ export class ConversationRequestLeases {
     parent.addEventListener('abort', abortParent, { once: true });
     if (parent.aborted) abortParent();
     const check = () => {
-      if (!controller.signal.aborted && (this.disposed || !this.isWritable(scope.projectId, scope.conversationId))) {
+      if (!controller.signal.aborted && (this.disposed || !this.isWritable(scope.projectId, scope.conversationId) ||
+          this.generations.get(controller) !== this.generation(scope.projectId, scope.conversationId))) {
         controller.abort(new DOMException('CONVERSATION_READONLY', 'AbortError'));
       }
       controller.signal.throwIfAborted();
@@ -49,7 +53,13 @@ export class ConversationRequestLeases {
   reconcile(): void {
     for (const key of [...this.requests.keys()]) {
       const [projectId, conversationId] = JSON.parse(key) as [string, string];
-      if (!this.isWritable(projectId, conversationId)) this.cancel(projectId, conversationId);
+      const writable = this.isWritable(projectId, conversationId);
+      const generation = this.generation(projectId, conversationId);
+      for (const controller of [...(this.requests.get(key) ?? [])]) {
+        if (!writable || this.generations.get(controller) !== generation) {
+          controller.abort(new DOMException('CONVERSATION_READONLY', 'AbortError'));
+        }
+      }
     }
   }
 

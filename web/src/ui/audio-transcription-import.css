@@ -16,3 +16,7 @@
 .audio-transcription-import :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .audio-interval-download { color: var(--foreground); font-size: .85rem; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
 .audio-interval-download:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.speech-caption-editor, .speech-caption-cues { display: grid; gap: .5rem; }
+.speech-caption-cues { max-height: 24rem; overflow: auto; }
+.speech-caption-cues label { display: grid; gap: .25rem; }
+.speech-caption-cues input, .speech-caption-cues textarea { padding: .4rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--background); color: var(--foreground); }

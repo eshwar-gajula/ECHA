@@ -87,7 +87,7 @@ try {
   await until('[...document.querySelectorAll("summary")].some(e=>e.textContent.trim()==="Transcribe a local audio file")', 'audio import disclosure');
   await read('[...document.querySelectorAll("summary")].find(e=>e.textContent.trim()==="Transcribe a local audio file").closest("details").open=true');
   await until('document.querySelector(".audio-transcription-import")', 'audio import');
-  await read('(() => { const f=window.__audioFixture={calls:0,workers:[],hold:false};const Original=window.Worker;window.Worker=class extends EventTarget {constructor(url,options){super();if(options?.name!=="echa-local-whisper")return new Original(url,options);this.closed=false;f.workers.push(this);}postMessage(m){if(m.type!=="transcribe")return;f.calls++;f.sampleRate=m.sampleRate;f.sampleCount=m.samples.byteLength/4;if(!f.hold)queueMicrotask(()=>{if(!this.closed)this.onmessage?.({data:{type:"result",requestId:m.requestId,text:"Review the audio"}})});}terminate(){this.closed=true;}};})()');
+  await read('(() => { const f=window.__audioFixture={calls:0,workers:[],hold:false};const Original=window.Worker;window.Worker=class extends EventTarget {constructor(url,options){super();if(options?.name!=="echa-local-whisper")return new Original(url,options);this.closed=false;f.workers.push(this);}postMessage(m){if(m.type!=="transcribe")return;f.calls++;f.sampleRate=m.sampleRate;f.sampleCount=m.samples.byteLength/4;f.timestamps=m.timestamps;if(!f.hold)queueMicrotask(()=>{if(!this.closed)this.onmessage?.({data:{type:"result",requestId:m.requestId,text:"Review the audio",...(m.timestamps?{captions:[{text:"Review the audio",timestamp:[0,0.5]}]}:{})}})});}terminate(){this.closed=true;}};})()');
   await setFile(invalid);
   await until('document.querySelector(".audio-transcription-import [role=alert]") || document.querySelector(".audio-transcription-import")?.textContent.includes("invalid.wav")', 'invalid file selected or rejected');
   // The browser can reject the invalid preview asynchronously while this test runs.
@@ -133,10 +133,13 @@ try {
   await read(`(() => {const e=document.querySelector('.audio-import-range input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.25');
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await click('[data-audio-captions]');
+  assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   await click('[data-audio-consent]'); await button('Transcribe locally');
   await until('document.querySelector(".audio-import-review textarea")', 'review');
   assert.equal(await read('window.__audioFixture.sampleRate'), 16_000);
   assert.equal(await read('window.__audioFixture.sampleCount'), 8_000, 'Only the selected half second reaches the worker');
+  assert.equal(await read('window.__audioFixture.timestamps'), true);
   await read('document.querySelector(".audio-import-review textarea").focus()');
   await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
   await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
@@ -148,6 +151,32 @@ try {
   const transcriptPath = join(downloads, downloadedName);
   for (let i = 0; i < 200 && !(await stat(transcriptPath).catch(() => null)); i++) await delay(100);
   assert.equal(await readFile(transcriptPath, 'utf8'), 'Reviewed audio text');
+  downloadedName = '';
+  await button('Download original captions (VTT)');
+  for (let i = 0; i < 200 && !downloadedName; i++) await delay(100);
+  assert.equal(downloadedName, 'echa-audio-captions.vtt');
+  const captionsPath = join(downloads, downloadedName);
+  for (let i = 0; i < 200 && !(await stat(captionsPath).catch(() => null)); i++) await delay(100);
+  assert.equal(await readFile(captionsPath, 'utf8'), 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:00.500\nReview the audio\n');
+  await read("document.querySelector('.speech-caption-editor summary').click()");
+  await read(`(() => {const text=document.querySelector('.speech-caption-cues textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(text,'Corrected caption');
+    text.dispatchEvent(new Event('input',{bubbles:true}));text.dispatchEvent(new Event('change',{bubbles:true}));
+    const end=document.querySelectorAll('.speech-caption-cues input')[1];
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(end,'0.75');
+    end.dispatchEvent(new Event('input',{bubbles:true}));end.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await until("document.querySelector('.speech-caption-editor [role=alert]')", 'invalid caption time');
+  assert.equal(await read("[...document.querySelectorAll('.speech-caption-editor button')].find(e=>e.textContent==='Download edited captions (VTT)').disabled"), true);
+  await read(`(() => {const end=document.querySelectorAll('.speech-caption-cues input')[1];
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(end,'0.4');
+    end.dispatchEvent(new Event('input',{bubbles:true}));end.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  downloadedName = '';
+  await button('Download edited captions (VTT)');
+  for (let i = 0; i < 200 && !downloadedName; i++) await delay(100);
+  assert.equal(downloadedName, 'echa-edited-captions.vtt');
+  const editedPath = join(downloads, downloadedName);
+  for (let i = 0; i < 200 && !(await stat(editedPath).catch(() => null)); i++) await delay(100);
+  assert.equal(await readFile(editedPath, 'utf8'), 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:00.400\nCorrected caption\n');
   unsubscribe();
   assert.equal(await read('document.querySelector("#message-draft").value'), '', 'Export does not add or send the transcript');
   await button('Add transcript to draft');
@@ -166,7 +195,7 @@ try {
   assert.equal(await read('document.querySelector("[data-audio-consent]").checked'), false);
   assert.deepEqual(mutations, []);
   console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
-    deterministicTranscription: true, intervalPreview: true, explicitIntervalDownload: true, reviewedTextDownload: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
+    deterministicTranscription: true, intervalPreview: true, explicitIntervalDownload: true, reviewedTextDownload: true, webvttDownload: true, editedCaptions: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
     scopeCleanup: true, audioUploads: 0, limitation: 'Real speech recognition and physical microphones were not tested.' }));
 } catch (error) { failure = error; }
 finally {

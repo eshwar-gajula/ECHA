@@ -5,6 +5,7 @@ import { withTranscriptionAudio } from './transcription-audio-lifetime';
 import { LOCAL_SPEECH_MODEL_ID, LOCAL_SPEECH_MODEL_REVISION } from './constants';
 import type { LocalSpeechWorkerRequest, LocalSpeechWorkerResponse } from './protocol';
 import { createLocalSpeechModelFetch } from './local-model-fetch';
+import { speechCaptions } from './speech-captions';
 
 type WorkerScope = {
   onmessage: ((event: MessageEvent<LocalSpeechWorkerRequest>) => void) | null;
@@ -104,10 +105,11 @@ async function transcribe(request: Extract<LocalSpeechWorkerRequest, { type: 'tr
       const speech = await loadRecognizer(request.requestId);
       if (cancelledRequestIds.has(request.requestId)) return undefined;
       post({ type: 'progress', requestId: request.requestId, stage: 'transcribing' });
-      return speech(audio, { chunk_length_s: 30, stride_length_s: 5 });
+      return speech(audio, { chunk_length_s: 30, stride_length_s: 5, return_timestamps: request.timestamps === true });
     });
     if (!output || cancelledRequestIds.has(request.requestId)) return;
-    post({ type: 'result', requestId: request.requestId, text: typeof output.text === 'string' ? output.text : '' });
+    const captions = request.timestamps ? speechCaptions(output.chunks, request.samples.byteLength / 4 / request.sampleRate) : null;
+    post({ type: 'result', requestId: request.requestId, text: typeof output.text === 'string' ? output.text : '', ...(captions ? { captions } : {}) });
   } catch {
     post({ type: 'error', requestId: request.requestId, code: recognizer ? 'TRANSCRIPTION_FAILED' : 'MODEL_UNAVAILABLE' });
   } finally {

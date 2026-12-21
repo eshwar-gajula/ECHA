@@ -23,6 +23,7 @@ import { saveNotificationLocalReceipt } from './notification-local-receipt.js';
 import { normalizeChatHistory } from './chat-history-boundary.js';
 import { ChatStreamJournal, chatRunIdPattern } from './chat-stream-journal.js';
 import { ConversationRequestLeases } from './conversation-request-leases.js';
+import { ScopedReceiptCache } from './scoped-receipt-cache.js';
 import { cleanNotificationLocalReceipt, listOrphanNotificationReceipts } from './notification-receipt-cleanup.js';
 import { createConversationAttachmentSchema, createConversationSchema, createMessageSchema, createPersonalAgentSchema, createPersonalAgentScheduleSchema, createProjectSchema,
   createSandboxHtmlAppSchema, editUserMessageSchema, generateGatewayOpenApi, isCreateTask, isEffectReview, isTaskTransition, isTaskVerification,
@@ -830,17 +831,24 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     }
     return count;
   });
-  const citationReceipts = new Map<string, CitationReceiptRecord>();
+  const writableConversation = (projectId: string, conversationId: string) => {
+    const conversation = store.getConversation(projectId, conversationId);
+    return Boolean(conversation && !conversation.deletedAt && !conversation.archivedAt &&
+      (!conversation.expiresAt || Date.parse(conversation.expiresAt) > Date.now()));
+  };
+  const conversationGeneration = (projectId: string, conversationId: string) => {
+    const row = store.db.prepare(`SELECT MAX(sequence) AS sequence FROM events WHERE scope_id=? AND
+      type IN ('conversation.archived','conversation.restored','conversation.deleted','conversation.undeleted') AND json_extract(payload,'$.id')=?`)
+      .get(projectId, conversationId) as { sequence: number | null };
+    return String(row.sequence ?? 0);
+  };
+  const citationReceipts = new ScopedReceiptCache<CitationReceiptRecord>(writableConversation, Date.now, 30_000, conversationGeneration);
   const chatJournal = new ChatStreamJournal(store.db);
   const modelCapabilityDiagnostics = new ModelCapabilityDiagnostics(store.db);
   registry?.setCapabilityHistory?.((providerId, modelId, privacy, binding) =>
     modelCapabilityDiagnostics.routingEvidence(providerId, modelId, privacy, binding), () => modelCapabilityDiagnostics.hasRecords());
   const cloudChatRequests = new Map<string, Set<AbortController>>();
-  const conversationRequests = new ConversationRequestLeases((projectId, conversationId) => {
-    const conversation = store.getConversation(projectId, conversationId);
-    return Boolean(conversation && !conversation.deletedAt && !conversation.archivedAt &&
-      (!conversation.expiresAt || Date.parse(conversation.expiresAt) > Date.now()));
-  });
+  const conversationRequests = new ConversationRequestLeases(writableConversation, 1000, conversationGeneration);
   const cloudChatLease = (projectId: string | undefined, parent: AbortSignal) => {
     if (!projectId) return { signal: parent, release: () => {} };
     const controller = new AbortController();
@@ -889,7 +897,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   const calendarConnectorApi = createGoogleCalendarConnectorApi(store, calendarConnector);
   const windowsUia = windowsUiaService ?? new WindowsUiaService(undefined, undefined, undefined,
     event => store.recordWindowsUiaActionEvent(event.projectId, event.action, event.outcome));
-  app.dispose = async () => { conversationRequests.dispose(); chatJournal.dispose(); projectEventStreams.close(); terminalAdmission.close(); knowledgeRefresh.dispose(); diagnostics.setEnabled(false); for (const requests of cloudChatRequests.values()) for (const controller of requests) controller.abort(); cloudChatRequests.clear(); supervisorRuns?.dispose(); memoryPipeline.dispose(); backgroundDaemonManager?.dispose(); for (const id of terminalSessions.keys()) retireTerminalSession(id); sandboxHtmlApps.dispose(); browserDownloadVault.dispose(); windowsUia.dispose(); gitHubConnectorApi.dispose(); calendarConnectorApi.dispose(); await mcpSubscriptions.dispose(); await knowledgeRefresh.close(); };
+  app.dispose = async () => { citationReceipts.dispose(); conversationRequests.dispose(); chatJournal.dispose(); projectEventStreams.close(); terminalAdmission.close(); knowledgeRefresh.dispose(); diagnostics.setEnabled(false); for (const requests of cloudChatRequests.values()) for (const controller of requests) controller.abort(); cloudChatRequests.clear(); supervisorRuns?.dispose(); memoryPipeline.dispose(); backgroundDaemonManager?.dispose(); for (const id of terminalSessions.keys()) retireTerminalSession(id); sandboxHtmlApps.dispose(); browserDownloadVault.dispose(); windowsUia.dispose(); gitHubConnectorApi.dispose(); calendarConnectorApi.dispose(); await mcpSubscriptions.dispose(); await knowledgeRefresh.close(); };
   app.use('/v1/*', async (c, next) => {
     if (c.req.path === '/v1/system/diagnostics' || c.req.path.startsWith('/v1/system/diagnostics/') ||
         /^\/v1\/projects\/[^/]+\/tasks\/[^/]+\/diagnostics$/u.test(c.req.path)) {
@@ -3264,6 +3272,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const result = store.deleteConversation(projectId, conversationId);
     if (!result) return c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404);
     conversationRequests.cancel(projectId, conversationId);
+    citationReceipts.removeScope(projectId, conversationId);
     chatJournal.abortRemovedRuns();
     if (result.purged) return c.body(null, 204);
     return c.json(result.conversation);
@@ -3306,7 +3315,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const { projectId, conversationId } = c.req.param();
     try {
       const conversation = store.setConversationArchived(projectId, conversationId, true);
-      if (conversation) conversationRequests.cancel(projectId, conversationId);
+      if (conversation) { conversationRequests.cancel(projectId, conversationId); citationReceipts.removeScope(projectId, conversationId); }
       return conversation ? c.json(conversation) : c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404);
     } catch (error) {
       if (error instanceof Error && ['CONVERSATION_DELETED', 'TEMPORARY_CONVERSATION_READONLY'].includes(error.message)) return c.json({ error: error.message }, 409);

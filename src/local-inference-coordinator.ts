@@ -47,13 +47,15 @@ export class LocalInferenceCoordinator {
     try { this.db = new DatabaseSync(options.databasePath); }
     catch { throw new Error('LOCAL_COORDINATOR_UNAVAILABLE'); }
     try {
-      // Do not block the event loop while another process owns a write transaction.
-      this.db.exec(`PRAGMA busy_timeout=0;
+      // Schema initialization can race another process starting or renewing.
+      // Bound this one-time bootstrap wait, then keep all runtime operations nonblocking.
+      this.db.exec(`PRAGMA busy_timeout=1000;
         CREATE TABLE IF NOT EXISTS inference_resources (
           resource TEXT PRIMARY KEY, capacity INTEGER NOT NULL CHECK(capacity BETWEEN 1 AND 4));
         CREATE TABLE IF NOT EXISTS inference_leases (
           resource TEXT NOT NULL, slot INTEGER NOT NULL, owner TEXT NOT NULL, expires_ms INTEGER NOT NULL,
-          PRIMARY KEY(resource, slot));`);
+          PRIMARY KEY(resource, slot));
+        PRAGMA busy_timeout=0;`);
     } catch { this.db.close(); throw new Error('LOCAL_COORDINATOR_UNAVAILABLE'); }
   }
 

@@ -59,6 +59,7 @@ import { projectRepositoryBindingQueryOptions } from './project-repository-bindi
 import { ProjectModelPreferenceControl } from './ui/project-model-preference-control';
 import type { GenerativeUIAction } from './ui/generative-ui.js';
 import { parseTerminalObjectIds } from './terminal-object-input';
+import { PatchProposalVerification } from './ui/patch-proposal-verification';
 
 const personalViews = new Set<PrimaryView>(['home', 'activity', 'tasks', 'projects', 'memory', 'artifacts', 'apps', 'inbox', 'agents', 'developer', 'settings']);
 
@@ -3846,6 +3847,9 @@ export function App() {
                 <p className="help-text">This proposal is bound to the current and proposed SHA-256 hashes. Review both contents before approval.</p>
                 <label htmlFor="task-patch-before">{currentPatchProposal.operation === 'create' ? 'Current state · file absent' : 'Current contents'}</label><pre id="task-patch-before" className="patch-preview">{currentPatchProposal.oldContent}</pre>
                 <label htmlFor="task-patch-after">Proposed contents</label><pre id="task-patch-after" className="patch-preview">{currentPatchProposal.newContent}</pre>
+                {activeProjectId && currentPatchProposal.state === 'pending' && !patchReviewExpired && <PatchProposalVerification
+                  key={JSON.stringify([activeProjectId, activeProjectScopeRef.current.generation, currentPatchProposal.id, currentPatchProposal.originalSha256, currentPatchProposal.updatedSha256])}
+                  client={client} projectId={activeProjectId} proposal={currentPatchProposal} />}
                 <div className="knowledge-actions">{appliedPatchId === currentPatchProposal.id
                   ? <p className="help-text" role="status">The change was applied. You can restore the previous contents.</p>
                   : patchReviewExpired ? <p className="help-text" role="status">This proposal or its approval has expired. Reject it and create a new proposal.</p>
@@ -3960,6 +3964,9 @@ export function App() {
                 <p className="help-text">Before: {currentPatchProposal.originalSha256}<br />After: {currentPatchProposal.updatedSha256}</p>
                 <label htmlFor="developer-patch-before">Current contents</label><pre id="developer-patch-before" className="patch-preview">{currentPatchProposal.oldContent}</pre>
                 <label htmlFor="developer-patch-after">Proposed contents</label><pre id="developer-patch-after" className="patch-preview">{currentPatchProposal.newContent}</pre>
+                {activeProjectId && currentPatchProposal.state === 'pending' && !patchReviewExpired && <PatchProposalVerification
+                  key={JSON.stringify([activeProjectId, activeProjectScopeRef.current.generation, currentPatchProposal.id, currentPatchProposal.originalSha256, currentPatchProposal.updatedSha256])}
+                  client={client} projectId={activeProjectId} proposal={currentPatchProposal} />}
                 <p className="help-text">{appliedPatchId === currentPatchProposal.id ? 'The change was applied.' : patchReviewExpired ? 'This proposal or its approval has expired. Reject it and create a new proposal.' : currentPatchProposal.state === 'approved' ? 'This exact replacement is approved for a single apply.' : 'Approval allows this exact path and content hash for five minutes.'}</p>
                 <div className="knowledge-actions">{currentPatchProposal.state === 'pending' && !patchReviewExpired && <Button type="button" onClick={() => void approvePatchProposal()}>Approve exact replacement</Button>}
                   {currentPatchProposal.state === 'approved' && !patchReviewExpired && appliedPatchId !== currentPatchProposal.id && <Button type="button" onClick={() => void applyApprovedPatch()}>Apply approved replacement</Button>}

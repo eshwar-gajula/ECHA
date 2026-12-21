@@ -7,6 +7,8 @@ import { audioImportRange, audioTranscriptExport, isLocalWavFile, MAX_IMPORTED_T
 import { createLocalAudioPreview } from './local-audio-preview';
 import { watchCapturePageVisibility } from './media-capture-session';
 import { localSpeechPlayback } from '../voice/speech-playback';
+import { speechWebVtt, type SpeechCaption } from '../voice/speech-captions';
+import { SpeechCaptionEditor } from './speech-caption-editor';
 
 export type AudioTranscriptionImportProps = {
   scopeId: string | null;
@@ -40,6 +42,8 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
   const range = audioImportRange(start, duration);
   const [busy, setBusy] = useState(false);
   const [transcript, setTranscript] = useState('');
+  const [captionRequested, setCaptionRequested] = useState(false);
+  const [captions, setCaptions] = useState<{ cues: SpeechCaption[]; duration: number } | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const exports = useRef(new Map<string, number>());
@@ -58,7 +62,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     const unwatch = watchCapturePageVisibility(document, window, () => {
       if (!previewOwner.current() && !session.current && !intervalOperation.current && !intervalOwner.current()) return;
       release(); setPreview(null); setFile(null); setConsent(false); setTranscript(''); setBusy(false); setError('');
-      setIntervalPreview(null); setIntervalBusy(false);
+      setIntervalPreview(null); setIntervalBusy(false); setCaptions(null); setCaptionRequested(false);
       setUseRange(false); setStart('0'); setDuration('60');
       if (input.current) input.current.value = '';
       setStatus('Audio and transcript cleared when the page was hidden.');
@@ -105,11 +109,13 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     setBusy(false);
   }
   function clear() {
+    setCaptions(null); setCaptionRequested(false);
     stop(); clearPreview(); clearIntervalPreview(); setFile(null); setConsent(false); setTranscript(''); setError(''); setStatus('Audio and transcript cleared.');
     setUseRange(false); setStart('0'); setDuration('60');
     if (input.current) input.current.value = '';
   }
   function select(next: File | undefined) {
+    setCaptions(null); setCaptionRequested(false);
     stop(); clearPreview(); clearIntervalPreview(); setFile(null); setConsent(false); setTranscript(''); setStatus(''); setError('');
     setUseRange(false); setStart('0'); setDuration('60');
     if (next && !isLocalWavFile(next)) {
@@ -125,12 +131,12 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     if (!available || !file || !consent || (useRange && !range) || session.current) return;
     audio.current?.pause(); clearIntervalPreview();
     const controller = new AbortController();
-    const recognizer = createLocalSpeechRecognizer({ apiToken, onProgress: progress => {
+    const recognizer = createLocalSpeechRecognizer({ apiToken, timestamps: captionRequested, onProgress: progress => {
       if (session.current?.controller === controller && !controller.signal.aborted)
         setStatus(progress.stage === 'transcribing' ? 'Transcribing on this device…' : 'Preparing the local speech model…');
     } });
     const active = { controller, recognizer };
-    session.current = active; setBusy(true); setConsent(false); setError(''); setTranscript('');
+    session.current = active; setBusy(true); setConsent(false); setError(''); setTranscript(''); setCaptions(null);
     setStatus('Checking the WAV file locally…');
     let bytes: Uint8Array | undefined, samples: Float32Array | undefined;
     try {
@@ -142,6 +148,7 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
       const result = await recognizer.transcribeAudio(samples, LOCAL_SPEECH_SAMPLE_RATE, controller.signal);
       if (session.current !== active || controller.signal.aborted) return;
       const text = reviewedAudioTranscript(result.text);
+      if (result.captions) setCaptions({ cues: result.captions, duration: samples.length / LOCAL_SPEECH_SAMPLE_RATE });
       if (!text) { setStatus('No usable speech was detected.'); return; }
       setTranscript(text); setStatus('Transcript ready. Review and edit it before adding it to the draft.');
     } catch (problem) {
@@ -173,6 +180,19 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
     }
     setStatus('Reviewed transcript download prepared locally.');
   }
+  function downloadCaptions(edited?: SpeechCaption[]) {
+    if (!available || !captions) return;
+    const vtt = speechWebVtt(edited ?? captions.cues, captions.duration);
+    if (!vtt) { setError('The model did not provide valid caption timestamps.'); return; }
+    const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }));
+    const link = document.createElement('a'); link.href = url; link.download = edited ? 'echa-edited-captions.vtt' : 'echa-audio-captions.vtt'; link.hidden = true;
+    document.body.appendChild(link);
+    try { link.click(); } finally {
+      link.remove(); const timer = window.setTimeout(() => { URL.revokeObjectURL(url); exports.current.delete(url); }, 30_000);
+      exports.current.set(url, timer);
+    }
+    setStatus('Caption download prepared locally.');
+  }
   return <section className="audio-transcription-import" aria-labelledby={id + '-title'}>
     <h3 id={id + '-title'}>Transcribe a WAV file</h3>
     <p>Import a 16-bit PCM WAV and transcribe up to 60 seconds at a time. Audio stays in this browser. The local service may supply the pinned speech model.</p>
@@ -193,12 +213,12 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
         setError('This audio could not be previewed. Choose another WAV file.');
       }} />}
       <label className="audio-import-consent"><input type="checkbox" data-audio-range checked={useRange} disabled={!file}
-        onChange={event => { clearIntervalPreview(); setUseRange(event.target.checked); setConsent(false); setTranscript(''); }} /> Select an interval from this WAV</label>
+        onChange={event => { clearIntervalPreview(); setUseRange(event.target.checked); setConsent(false); setTranscript(''); setCaptions(null); }} /> Select an interval from this WAV</label>
       {useRange && <div className="audio-import-range">
         <label>Start in seconds <input type="number" min="0" max="86400" step="0.001" value={start}
-          onChange={event => { clearIntervalPreview(); setStart(event.target.value); setConsent(false); setTranscript(''); }} /></label>
+          onChange={event => { clearIntervalPreview(); setStart(event.target.value); setConsent(false); setTranscript(''); setCaptions(null); }} /></label>
         <label>Duration in seconds <input type="number" min="0.25" max="60" step="0.001" value={duration}
-          onChange={event => { clearIntervalPreview(); setDuration(event.target.value); setConsent(false); setTranscript(''); }} /></label>
+          onChange={event => { clearIntervalPreview(); setDuration(event.target.value); setConsent(false); setTranscript(''); setCaptions(null); }} /></label>
         {!range && <p role="alert">Enter a valid start and a duration from 0.25 to 60 seconds.</p>}
         <Button variant="outline" disabled={!file || !range || intervalBusy} onClick={() => void previewInterval()}>Preview selected interval</Button>
         {intervalPreview && <><audio ref={intervalAudio} src={intervalPreview} controls preload="metadata" aria-label="Selected WAV interval preview"
@@ -213,6 +233,8 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
       <label className="audio-import-consent"><input type="checkbox" data-audio-consent checked={consent}
         disabled={!file || (useRange && !range)}
         onChange={event => setConsent(event.target.checked)} /> I consent to transcribe this file on this device.</label>
+      <label className="audio-import-consent"><input type="checkbox" data-audio-captions checked={captionRequested} disabled={!file}
+        onChange={event => { setCaptionRequested(event.target.checked); setConsent(false); setCaptions(null); setTranscript(''); setStatus(''); }} /> Request timestamped captions for WebVTT export</label>
     </fieldset>
     <div className="audio-import-actions">
       <Button disabled={!available || !file || !consent || (useRange && !range) || busy} onClick={() => void transcribe()}>Transcribe locally</Button>
@@ -226,6 +248,12 @@ function AudioImportForm({ scopeId, apiToken, onTranscript, disabled = false }: 
       <textarea id={id + '-transcript'} value={transcript} maxLength={MAX_IMPORTED_TRANSCRIPT}
         aria-invalid={!reviewed} onChange={event => setTranscript(event.target.value)} />
       <Button variant="outline" disabled={!available || !reviewed} onClick={downloadTranscript}>Download reviewed transcript (TXT)</Button>
+      {captions && <><p>Captions use the original recognition and are timed from the start of the selected audio. Editing the transcript does not change caption text.</p>
+        <details><summary>Review original caption text and timing</summary><pre>{speechWebVtt(captions.cues, captions.duration)}</pre></details>
+        <Button variant="outline" disabled={!available} onClick={() => downloadCaptions()}>Download original captions (VTT)</Button>
+        <SpeechCaptionEditor key={JSON.stringify(captions.cues)} cues={captions.cues} duration={captions.duration}
+          onDownload={downloadCaptions} /></>}
+      {captionRequested && !captions && <p role="status">The model did not return valid caption timestamps.</p>}
       <Button disabled={!available || !reviewed} onClick={() => {
         if (!available || !reviewed) return;
         onTranscript(reviewed); clear(); setStatus('Transcript added to your draft.');

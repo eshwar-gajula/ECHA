@@ -1,5 +1,6 @@
 import { MAX_LOCAL_SPEECH_SECONDS, MAX_LOCAL_SPEECH_SAMPLE_RATE, MIN_LOCAL_SPEECH_SAMPLE_RATE, MIN_LOCAL_SPEECH_SECONDS } from './audio';
 import type { LocalSpeechProgress, LocalSpeechWorkerPort, LocalSpeechWorkerRequest, LocalSpeechWorkerResponse } from './protocol';
+import { speechCaptions, type SpeechCaption } from './speech-captions';
 
 export { resampleLocalSpeechAudio, LOCAL_SPEECH_SAMPLE_RATE } from './audio';
 export { LOCAL_SPEECH_MODEL_ID, LOCAL_SPEECH_MODEL_REVISION } from './constants';
@@ -8,6 +9,8 @@ export type { LocalSpeechProgress } from './protocol';
 export type LocalSpeechRecognizerOptions = {
   onProgress?: (progress: LocalSpeechProgress) => void;
   apiToken?: string;
+  /** Request segment timestamps when the caller needs caption export. */
+  timestamps?: boolean;
   /** Bound model loading and transcription, including a stalled worker. */
   timeoutMs?: number;
   /** Injectable only for deterministic protocol tests. Production uses a dedicated module worker. */
@@ -15,14 +18,15 @@ export type LocalSpeechRecognizerOptions = {
 };
 
 export type LocalSpeechRecognizer = {
-  transcribeAudio(samples: Float32Array, sampleRate: number, signal?: AbortSignal): Promise<{ text: string }>;
+  transcribeAudio(samples: Float32Array, sampleRate: number, signal?: AbortSignal): Promise<{ text: string; captions?: SpeechCaption[] }>;
   cancel(): void;
   dispose(): void;
 };
 
 type ActiveRequest = {
   id: string;
-  resolve: (value: { text: string }) => void;
+  resolve: (value: { text: string; captions?: SpeechCaption[] }) => void;
+  duration: number;
   reject: (reason: Error) => void;
   signal?: AbortSignal;
   abortListener?: () => void;
@@ -104,7 +108,8 @@ export function createLocalSpeechRecognizer(options: LocalSpeechRecognizerOption
           return;
         }
         const text = message.text.trim();
-        settle(request, () => request.resolve({ text }));
+        const captions = options.timestamps ? speechCaptions(message.captions, request.duration) : null;
+        settle(request, () => request.resolve({ text, ...(captions ? { captions } : {}) }));
       } else if (message.type === 'error') {
         const request = active;
         settle(request, () => request.reject(codedError(message.code)));
@@ -150,8 +155,8 @@ export function createLocalSpeechRecognizer(options: LocalSpeechRecognizerOption
       catch { terminateWorker(); return Promise.reject(codedError('MODEL_UNAVAILABLE')); }
       if (!worker) return Promise.reject(new Error('Local speech worker could not be started.'));
       const id = `speech-${++requestSequence}`;
-      return new Promise<{ text: string }>((resolve, reject) => {
-        const request: ActiveRequest = { id, resolve, reject, signal };
+      return new Promise<{ text: string; captions?: SpeechCaption[] }>((resolve, reject) => {
+        const request: ActiveRequest = { id, resolve, reject, signal, duration: samples.length / sampleRate };
         if (signal) {
           request.abortListener = cancel;
           signal.addEventListener('abort', request.abortListener, { once: true });
@@ -168,7 +173,7 @@ export function createLocalSpeechRecognizer(options: LocalSpeechRecognizerOption
         copy.set(samples);
         const buffer = copy.buffer;
         try {
-          worker!.postMessage({ type: 'transcribe', requestId: id, samples: buffer, sampleRate } satisfies LocalSpeechWorkerRequest,
+          worker!.postMessage({ type: 'transcribe', requestId: id, samples: buffer, sampleRate, ...(options.timestamps ? { timestamps: true } : {}) } satisfies LocalSpeechWorkerRequest,
             [buffer]);
         } catch {
           try { copy.fill(0); } catch { /* The buffer may already have been transferred. */ }
