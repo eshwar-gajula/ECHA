@@ -466,6 +466,69 @@ impl WorkspaceCapability {
         })
     }
 
+    /// Publish a complete text file in an existing workspace directory without replacing an entry.
+    pub(super) fn create_file(&self, relative_path: &str, content: &[u8], cancellation: &Cancellation) -> FsResult<(String, String)> {
+        validate_replacement(content)?;
+        let components = relative_components(relative_path, false)?;
+        validate_mutation_path(&components)?;
+        cancellation.check()?;
+        let _mutation = self.mutation_lock.lock().map_err(|_| FsError::Io)?;
+        let (parents, name) = components.split_at(components.len() - 1);
+        let read_parent = self.directory_lease(parents, cancellation, None)?;
+        let parent_index = query_directory_index(read_parent.raw)?;
+        drop(read_parent);
+        let _directory_lock = acquire_directory_mutation_lock(parent_index, cancellation)?;
+        let parent = self.mutation_directory_lease(parents, parent_index, cancellation)?;
+        cancellation.check()?;
+        let (_, temporary) = create_temporary_file_with_sharing(parent.raw, 0)?;
+        let result = (|| {
+            write_and_flush(temporary.raw(), content, cancellation)?;
+            let info = query_standard(temporary.raw())?;
+            if info.Directory || info.NumberOfLinks != 1 { return Err(FsError::HardLinkedFile); }
+            let (volume, index) = query_handle_identity(temporary.raw())?;
+            cancellation.check()?;
+            rename_file_relative_with_mode(temporary.raw(), parent.raw, &name[0], false)?;
+            Ok((sha256_hex(content), format!("{volume}:{index}")))
+        })();
+        if result.is_err() { delete_open_file(temporary.raw()); }
+        result
+    }
+
+    /// Remove a newly created file only while its exact contents are held without write or delete sharing.
+    pub(super) fn remove_created_file(&self, relative_path: &str, expected_sha256: &str, expected_identity: &str, cancellation: &Cancellation) -> FsResult<()> {
+        validate_sha256(expected_sha256)?;
+        let components = relative_components(relative_path, false)?;
+        validate_mutation_path(&components)?;
+        cancellation.check()?;
+        let _mutation = self.mutation_lock.lock().map_err(|_| FsError::Io)?;
+        let (parents, name) = components.split_at(components.len() - 1);
+        let read_parent = self.directory_lease(parents, cancellation, None)?;
+        let parent_index = query_directory_index(read_parent.raw)?;
+        drop(read_parent);
+        let _directory_lock = acquire_directory_mutation_lock(parent_index, cancellation)?;
+        let parent = self.mutation_directory_lease(parents, parent_index, cancellation)?;
+        let target = nt_open_with_options(parent.raw, &component_wide(&name[0])?,
+            DELETE | FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_SHARE_READ, FILE_OPEN,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT)?;
+        let attributes = query_attributes(target.raw())?;
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return Err(FsError::ReparsePoint); }
+        let info = query_standard(target.raw())?;
+        if info.Directory { return Err(FsError::NotFile); }
+        if info.NumberOfLinks != 1 { return Err(FsError::HardLinkedFile); }
+        let (volume, index) = query_handle_identity(target.raw())?;
+        if format!("{volume}:{index}") != expected_identity { return Err(FsError::PreconditionFailed); }
+        let bytes = read_open_file(target.raw(), MAX_MUTATION_BYTES, cancellation)?;
+        if !sha256_hex(&bytes).eq_ignore_ascii_case(expected_sha256) { return Err(FsError::PreconditionFailed); }
+        cancellation.check()?;
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: target has DELETE access and the disposition remains live for the call.
+        if unsafe { SetFileInformationByHandle(target.raw(), FileDispositionInfo,
+            &disposition as *const FILE_DISPOSITION_INFO as *const _, size_of::<FILE_DISPOSITION_INFO>() as u32) } == 0 {
+            return Err(FsError::Io);
+        }
+        Ok(())
+    }
+
     /// Create only .echa/skills/<name>/SKILL.md. Never replace an entry or follow a reparse point.
     pub(super) fn create_skill_file(
         &self,

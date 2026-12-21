@@ -8,7 +8,7 @@ const path = Type.String({ minLength: 1, maxLength: 1000 });
 export const workspaceWriteApprovalInput = Type.Object({ path, originalSha256: inputHash, updatedSha256: inputHash }, strict);
 export const workspaceWriteApprovalResponse = Type.Object({ approvalId: text, expiresInSeconds: Type.Literal(300) }, strict);
 export const workspaceWriteRevocationResponse = Type.Object({ revoked: Type.Integer({ minimum: 0 }) }, strict);
-export const patchReviewResponse = Type.Object({ id: text, taskId: text, path, oldContent: Type.String({ maxLength: 65536 }),
+export const patchReviewResponse = Type.Object({ id: text, taskId: text, path, operation: Type.Union([Type.Literal('replace'), Type.Literal('create')]), oldContent: Type.String({ maxLength: 65536 }),
   newContent: Type.String({ maxLength: 65536 }), originalSha256: hash, updatedSha256: hash, expiresAt: text,
   state: Type.Union([Type.Literal('pending'), Type.Literal('approved')]), grantExpiresAt: Type.Union([text, Type.Null()]) }, strict);
 export const patchApplyResponse = Type.Object({ applied: Type.Literal(true), path, originalSha256: hash, updatedSha256: hash,

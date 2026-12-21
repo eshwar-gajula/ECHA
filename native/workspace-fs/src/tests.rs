@@ -441,6 +441,33 @@ fn skill_creation_is_exclusive_bounded_and_requires_existing_safe_directory() {
 }
 
 #[test]
+fn created_files_are_exclusive_and_rollback_checks_identity_and_content() {
+    let mut tree = TempTree::new();
+    let root = create_root(&tree);
+    fs::create_dir_all(root.join("src")).unwrap();
+    let outside = tree.path("outside");
+    fs::create_dir_all(&outside).unwrap();
+    create_junction(&mut tree, &root.join("linked"), &outside);
+    let capability = open_root(&root);
+    let cancellation = Cancellation::new();
+    let (hash, identity) = capability.create_file("src/new.ts", b"export const x = 1;", &cancellation).unwrap();
+    assert_eq!(hash, sha256_hex(b"export const x = 1;"));
+    assert!(capability.create_file("src/new.ts", b"overwrite", &cancellation).is_err());
+    assert!(capability.create_file("../outside/new.ts", b"bad", &cancellation).is_err());
+    assert!(capability.create_file("linked/new.ts", b"bad", &cancellation).is_err());
+    assert!(!outside.join("new.ts").exists());
+    assert_eq!(capability.remove_created_file("src/new.ts", &sha256_hex(b"changed"), &identity, &cancellation), Err(FsError::PreconditionFailed));
+    assert_eq!(capability.remove_created_file("src/new.ts", &hash, "0:0", &cancellation), Err(FsError::PreconditionFailed));
+    fs::rename(root.join("src/new.ts"), root.join("src/original.ts")).unwrap();
+    fs::write(root.join("src/new.ts"), b"export const x = 1;").unwrap();
+    assert_eq!(capability.remove_created_file("src/new.ts", &hash, &identity, &cancellation), Err(FsError::PreconditionFailed));
+    fs::remove_file(root.join("src/new.ts")).unwrap();
+    fs::rename(root.join("src/original.ts"), root.join("src/new.ts")).unwrap();
+    capability.remove_created_file("src/new.ts", &hash, &identity, &cancellation).unwrap();
+    assert!(!root.join("src/new.ts").exists());
+}
+
+#[test]
 fn skill_creation_refuses_existing_hardlink_and_reparse_directory() {
     let mut tree = TempTree::new();
     let root = create_root(&tree);

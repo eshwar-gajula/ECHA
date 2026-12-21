@@ -175,12 +175,12 @@ export async function executeWorkspaceGitCommit(store: Store, approval: Approval
       if (createHash('sha256').update(patch.newContent).digest('hex') !== file.updatedSha256) throw new Error('GIT_APPROVAL_STALE');
       const record = (await git(['ls-tree', '-z', initial.head, '--', file.path]));
       const match = /^(100644|100755) blob [a-f0-9]{40}(?:[a-f0-9]{24})?\t([^\0]+)\0$/u.exec(record);
-      if (!match || match[2] !== file.path) throw new Error('GIT_METADATA_UNSAFE');
+      if (patch.operation === 'create' ? record.length !== 0 : !match || match[2] !== file.path) throw new Error('GIT_METADATA_UNSAFE');
       const blobPath = join(scratch, `blob-${index}`);
       await writeFile(blobPath, patch.newContent, { mode: 0o600, flag: 'wx' });
       const blob = (await git(['hash-object', '-w', '--no-filters', '--', blobPath])).trim();
       if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(blob)) throw new Error('GIT_EXECUTION_FAILED');
-      await git(['update-index', '--cacheinfo', match[1]!, blob, file.path]);
+      await git(['update-index', '--add', '--cacheinfo', patch.operation === 'create' ? '100644' : match![1]!, blob, file.path]);
     }
     const tree = (await git(['write-tree'])).trim();
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(tree)) throw new Error('GIT_EXECUTION_FAILED');

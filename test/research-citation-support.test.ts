@@ -104,3 +104,17 @@ test('audit distinguishes partial quotations from complete lines and ambiguous o
   assert.deepEqual(result[1]?.quoteContext.matches.map(match => match.startLine), [2, 3]);
   assert.equal(result[0]?.claimEvidence, 'review-required');
 });
+
+test('repeated quotes cannot establish verbatim evidence or contradiction from the first occurrence', async () => {
+  const text = 'The release is not approved.\nThe release is approved.\nThe release is approved.';
+  const citation = { sourceId: 'source', sha256: createHash('sha256').update(text).digest('hex'), startLine: 1, endLine: 3 };
+  const [ambiguous, unique, denial] = await auditResearchCitationQuotes([
+    { claim: 'The release is approved.', quote: 'The release is approved.', citation },
+    { claim: 'The release is approved.', quote: 'The release is approved.', citation: { ...citation, startLine: 2, endLine: 2 } },
+    { claim: 'The release is approved.', quote: 'The release is not approved.', citation: { ...citation, endLine: 1 } }
+  ], async () => text);
+  assert.equal(ambiguous?.quoteContext.kind, 'ambiguous');
+  assert.equal(ambiguous?.claimEvidence, 'review-required');
+  assert.equal(unique?.claimEvidence, 'verbatim-statement');
+  assert.equal(denial?.claimEvidence, 'contradicted-statement');
+});

@@ -156,7 +156,7 @@ export function specialistAllowsTool(role: SpecialistRole, toolName: string): bo
       toolName === 'browser_readOpenShadowObservation' || toolName === 'browser_analyzeScreenshotLocally') return role === 'general' || role === 'browser';
   const profile = profiles[role];
   if (toolName === 'workspace_testSources') return role === 'general' || role === 'coding' || role === 'engineering' || role === 'debug' || role === 'testing' || role === 'qa';
-  if (toolName === 'workspace_proposePatch' || toolName === 'workspace_proposeEdit') return profile.patchProposal;
+  if (toolName === 'workspace_proposePatch' || toolName === 'workspace_proposeEdit' || toolName === 'workspace_proposeCreate') return profile.patchProposal;
   if (toolName === 'skill_loadResources') return profile.skillRead;
   if (toolName.startsWith('mcp_tool_')) return profile.mcpRead;
   return profile.workspaceRead && ['workspace_listFiles', 'workspace_searchText', 'workspace_readText', 'workspace_instructions', 'workspace_lintSources', 'workspace_validateSources', 'workspace_buildSources'].includes(toolName);

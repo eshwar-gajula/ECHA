@@ -119,6 +119,7 @@ import { exportImportedPlugin, previewImportedPlugin, validatePluginImportInstal
 import { assertWorkspaceDirectoryIdentity, captureWorkspaceDirectoryIdentity, type WorkspaceDirectoryIdentity } from './workspace-boundary.js';
 import { containsLikelySecretContent, isPrivateWorkspacePath } from './workspace-policy.js';
 import { listWorkspaceDirectory, readWorkspaceFile, searchWorkspaceFiles, validateWorkspaceBrowserPath } from './workspace-browser.js';
+import { assertNewWorkspaceFile, workspaceFileHash } from './workspace-create.js';
 import { captureWorkspaceInstructions, workspaceInstructionFingerprint } from './workspace-instructions.js';
 import { lintWorkspaceSources, validateWorkspaceSources } from './workspace-validation.js';
 import { captureWorkspaceSnapshot } from './workspace-snapshot.js';
@@ -302,6 +303,7 @@ function workspaceBrowserHttpError(error: unknown): { error: string; status: 400
   }
   if (code === 'TASK_NOT_FOUND') return { error: code, status: 404 };
   if (code === 'TASK_WORKSPACE_IDENTITY_NOT_FOUND' || code === 'WORKSPACE_ROOT_CHANGED') return { error: code, status: 409 };
+  if (code === 'PATCH_PRECONDITION_FAILED' || code === 'WORKSPACE_PATCH_PRECONDITION_FAILED') return { error: 'PATCH_PRECONDITION_FAILED', status: 409 };
   if (code === 'NATIVE_WORKSPACE_FS_UNAVAILABLE') return { error: code, status: 503 };
   if (code === 'WORKSPACE_GIT_UNAVAILABLE') return { error: code, status: 409 };
   if (code === 'PRIVATE_WORKSPACE_PATH' || code === 'WORKSPACE_PRIVATE_CONTENT_BLOCKED' || code === 'WORKSPACE_REPARSE_POINT_REJECTED') {
@@ -4784,6 +4786,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     if (new URL(c.req.url).search || c.req.header('content-length') && c.req.header('content-length') !== '0') return c.json({ error: 'INVALID_WORKSPACE_REQUEST' }, 400);
     const checkpoint = store.getPatchProposal(projectId, c.req.param('checkpointId'));
     if (!checkpoint || checkpoint.taskId !== taskId || checkpoint.state !== 'applied') return c.json({ error: 'CHECKPOINT_NOT_FOUND' }, 404);
+    if (checkpoint.operation === 'create') return c.json({ error: 'USE_APPROVED_CREATION_ROLLBACK' }, 409);
     if (createHash('sha256').update(checkpoint.oldContent).digest('hex') !== checkpoint.originalSha256 ||
         createHash('sha256').update(checkpoint.newContent).digest('hex') !== checkpoint.updatedSha256 ||
         containsLikelySecretContent(checkpoint.oldContent)) return c.json({ error: 'PATCH_RECORD_INTEGRITY_FAILED' }, 409);
@@ -4815,6 +4818,11 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     try {
       const { identity, capability, addon } = await openTaskWorkspace(harness, store, projectId, taskId);
       try {
+        if ('create' in body) {
+          const path = await assertNewWorkspaceFile(identity, capability, body.path);
+          const fingerprint = workspaceInstructionFingerprint(await captureWorkspaceInstructions(identity, capability, addon, path, c.req.raw.signal));
+          return c.json(store.createPatchProposal(projectId, taskId, path, '', body.content, new Date(Date.now() + 300_000).toISOString(), fingerprint, 'create'), 201);
+        }
         validateWorkspaceBrowserPath(identity, body.path, false);
         const current = await readWorkspaceFile(identity, capability, addon, body.path, c.req.raw.signal);
         const originalSha256 = body.originalSha256.toLowerCase();
@@ -4933,7 +4941,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const proposal = store.getPatchProposal(c.req.param('projectId'), c.req.param('proposalId'));
     if (!proposal) return c.json({ error: 'PATCH_PROPOSAL_NOT_FOUND' }, 404);
     if (proposal.state !== 'pending' && proposal.state !== 'approved') return c.json({ error: 'PATCH_PROPOSAL_EXPIRED_OR_CLOSED' }, 410);
-    const result = { id: proposal.id, taskId: proposal.taskId, path: proposal.path, oldContent: proposal.oldContent,
+    const result = { id: proposal.id, taskId: proposal.taskId, path: proposal.path, operation: proposal.operation, oldContent: proposal.oldContent,
       newContent: proposal.newContent, originalSha256: proposal.originalSha256, updatedSha256: proposal.updatedSha256, expiresAt: proposal.expiresAt,
       state: proposal.state, grantExpiresAt: store.patchProposalGrantExpiresAt(proposal.projectId, proposal.id) };
     return Value.Check(patchReviewResponse, result) ? c.json(result) : c.json({ error: 'PATCH_CONTRACT_INVALID' }, 502);
@@ -4953,9 +4961,10 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       let instructionFingerprint: string;
       try {
         path = canonicalWorkspaceRelativePath(identity.path, proposal.path);
-        const currentHash = createHash('sha256').update(await capability.readFile(path, 65_536)).digest('hex');
+        const currentHash = proposal.operation === 'create' ? (await assertNewWorkspaceFile(identity, capability, proposal.path), null)
+          : await workspaceFileHash(capability, path);
         await assertWorkspaceDirectoryIdentity(identity);
-        if (currentHash !== proposal.originalSha256) return c.json({ error: 'APPROVAL_PRECONDITION_FAILED' }, 409);
+        if (proposal.operation === 'replace' && currentHash !== proposal.originalSha256) return c.json({ error: 'APPROVAL_PRECONDITION_FAILED' }, 409);
         instructionFingerprint = workspaceInstructionFingerprint(await captureWorkspaceInstructions(identity, capability, addon, path.split(sep).join('/'), c.req.raw.signal));
         if (store.getPatchInstructionFingerprint(projectId, proposalId) !== instructionFingerprint) return c.json({ error: 'WORKSPACE_INSTRUCTION_CHANGED' }, 409);
       } finally { capability.close?.(); }
@@ -4968,7 +4977,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       const code = error instanceof Error ? error.message : 'APPROVAL_FAILED';
       if (code === 'NATIVE_WORKSPACE_FS_UNAVAILABLE') return c.json({ error: code }, 503);
       if (code === 'TASK_WORKSPACE_IDENTITY_NOT_FOUND' || code === 'WORKSPACE_ROOT_CHANGED') return c.json({ error: code }, 409);
-      if (code === 'PATCH_PROPOSAL_STATE_CONFLICT') return c.json({ error: code }, 409);
+      if (code === 'PATCH_PROPOSAL_STATE_CONFLICT' || code === 'PATCH_PRECONDITION_FAILED') return c.json({ error: code }, 409);
       return c.json({ error: 'INVALID_APPROVAL_TARGET' }, 400);
     }
   });
@@ -4996,15 +5005,16 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     if (!patchOperationStopped(owner)) return c.json({ error: 'PATCH_OPERATION_NOT_SETTLED' }, 409);
     if (createHash('sha256').update(proposal.oldContent).digest('hex') !== proposal.originalSha256 ||
         createHash('sha256').update(proposal.newContent).digest('hex') !== proposal.updatedSha256 ||
-        proposal.originalSha256 === proposal.updatedSha256) return c.json({ error: 'PATCH_RECORD_INTEGRITY_FAILED' }, 409);
+        (proposal.operation === 'replace' && proposal.originalSha256 === proposal.updatedSha256) ||
+        (proposal.operation === 'create' && proposal.oldContent !== '')) return c.json({ error: 'PATCH_RECORD_INTEGRITY_FAILED' }, 409);
     let scoped: Awaited<ReturnType<typeof openTaskWorkspace>> | undefined;
     try {
       scoped = await openTaskWorkspace(harness, store, projectId, proposal.taskId);
       const path = canonicalWorkspaceRelativePath(scoped.identity.path, proposal.path);
-      const hash = createHash('sha256').update(await scoped.capability.readFile(path, 65_536)).digest('hex');
+      const hash = await workspaceFileHash(scoped.capability, path);
       await assertWorkspaceDirectoryIdentity(scoped.identity);
-      const state = hash === proposal.originalSha256 ? (proposal.state === 'applying' ? 'approved' : 'rolled-back')
-        : hash === proposal.updatedSha256 ? 'applied' : null;
+      const state = hash === (proposal.operation === 'create' ? null : proposal.originalSha256) ? (proposal.state === 'applying' ? 'approved' : 'rolled-back')
+        : hash === proposal.updatedSha256 && (proposal.operation !== 'create' || proposal.createdIdentity) ? 'applied' : null;
       if (!state) return c.json({ error: 'PATCH_OUTCOME_UNRESOLVED' }, 409);
       store.reconcilePatchOperation(projectId, proposalId, proposal.state, owner!.token, state);
       const result = { id: proposalId, state };
@@ -5038,12 +5048,12 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     catch { capability.close?.(); return c.json({ error: 'INVALID_PATCH_TARGET' }, 400); }
     let operationToken: string | undefined;
     try {
-      const current = await capability.readFile(path, 65_536);
-      const currentHash = createHash('sha256').update(current).digest('hex');
+      const currentHash = proposal.operation === 'create' ? (await assertNewWorkspaceFile(identity, capability, proposal.path), null)
+        : await workspaceFileHash(capability, path);
       if (createHash('sha256').update(proposal.oldContent).digest('hex') !== proposal.originalSha256 ||
           createHash('sha256').update(proposal.newContent).digest('hex') !== proposal.updatedSha256) return c.json({ error: 'PATCH_RECORD_INTEGRITY_FAILED' }, 409);
       await assertWorkspaceDirectoryIdentity(identity);
-      if (currentHash !== proposal.originalSha256) return c.json({ error: 'PATCH_PRECONDITION_FAILED' }, 409);
+      if (proposal.operation === 'replace' && currentHash !== proposal.originalSha256) return c.json({ error: 'PATCH_PRECONDITION_FAILED' }, 409);
       if (!store.hasPatchProposalApproval(projectId, proposalId)) return c.json({ error: 'PATCH_APPROVAL_EXPIRED_OR_REVOKED' }, 409);
       const instructions = await captureWorkspaceInstructions(identity, capability, scoped.addon, path.split(sep).join('/'), c.req.raw.signal);
       if (store.getPatchInstructionFingerprint(projectId, proposalId) !== workspaceInstructionFingerprint(instructions)) {
@@ -5054,6 +5064,15 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       catch { return c.json({ error: 'PATCH_PROPOSAL_STATE_CONFLICT' }, 409); }
       try {
         if (getProjectPermissions(store.db, projectId)?.workspaceWrites === 'disabled') return c.json({ error: 'PROJECT_PERMISSION_DENIED' }, 403);
+        if (proposal.operation === 'create') {
+          const created = await capability.createFile!(path, Buffer.from(proposal.newContent, 'utf8'));
+          if (created.sha256 !== proposal.updatedSha256) return c.json({ error: 'PATCH_POSTCONDITION_FAILED' }, 500);
+          store.recordCreatedFileIdentity(projectId, proposalId, created.identity);
+          await assertWorkspaceDirectoryIdentity(identity);
+          store.setPatchProposalApplied(projectId, proposalId, 'native-created');
+          const response = { applied: true, path, originalSha256: proposal.originalSha256, updatedSha256: created.sha256, rollbackAvailable: true };
+          return Value.Check(patchApplyResponse, response) ? c.json(response) : c.json({ error: 'PATCH_CONTRACT_INVALID' }, 502);
+        }
         const result = await capability.replaceFile(path, proposal.originalSha256, Buffer.from(proposal.newContent, 'utf8'));
         if (result.updatedSha256 !== proposal.updatedSha256) {
           let restored = false;
@@ -5074,15 +5093,14 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
           const code = error instanceof Error ? error.message : 'PATCH_APPLY_FAILED';
           try {
             if (code !== 'WORKSPACE_ROOT_CHANGED') {
-              const current = await capability.readFile(path, 65_536);
-              const currentHash = createHash('sha256').update(current).digest('hex');
-              if (currentHash === proposal.updatedSha256) {
+              const currentHash = await workspaceFileHash(capability, path);
+              if (currentHash === proposal.updatedSha256 && (proposal.operation !== 'create' || store.getPatchProposal(projectId, proposalId)?.createdIdentity)) {
                 await assertWorkspaceDirectoryIdentity(identity);
                 store.setPatchProposalApplied(projectId, proposalId, 'native-recovered');
                 const response = { applied: true, path, originalSha256: proposal.originalSha256, updatedSha256: proposal.updatedSha256, rollbackAvailable: true };
         return Value.Check(patchApplyResponse, response) ? c.json(response) : c.json({ error: 'PATCH_CONTRACT_INVALID' }, 502);
               }
-              if (currentHash === proposal.originalSha256) store.setPatchProposalState(projectId, proposalId, 'applying', 'approved');
+              if (currentHash === (proposal.operation === 'create' ? null : proposal.originalSha256)) store.setPatchProposalState(projectId, proposalId, 'applying', 'approved');
             }
           } catch { /* preserve applying so a later request can reconcile rather than misstate the write */ }
         }
@@ -5118,10 +5136,9 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     let operationToken: string | undefined;
     try {
       if (createHash('sha256').update(proposal.oldContent).digest('hex') !== proposal.originalSha256) return c.json({ error: 'PATCH_RECORD_INTEGRITY_FAILED' }, 409);
-      const current = await capability.readFile(path, 65_536);
-      const currentHash = createHash('sha256').update(current).digest('hex');
+      const currentHash = await workspaceFileHash(capability, path);
       await assertWorkspaceDirectoryIdentity(identity);
-      if (currentHash === proposal.originalSha256) {
+      if (currentHash === (proposal.operation === 'create' ? null : proposal.originalSha256)) {
         operationToken = store.claimPatchOperation(projectId, proposalId, 'applied', 'rolling-back');
         store.setPatchProposalState(projectId, proposalId, 'rolling-back', 'rolled-back');
         const response = { rolledBack: true, path, restoredSha256: proposal.originalSha256 };
@@ -5132,20 +5149,28 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       catch { return c.json({ error: 'PATCH_PROPOSAL_STATE_CONFLICT' }, 409); }
       try {
         if (getProjectPermissions(store.db, projectId)?.workspaceWrites === 'disabled') return c.json({ error: 'PROJECT_PERMISSION_DENIED' }, 403);
-        const result = await capability.replaceFile(path, proposal.updatedSha256, Buffer.from(proposal.oldContent, 'utf8'));
-        if (result.updatedSha256 !== proposal.originalSha256) return c.json({ error: 'ROLLBACK_POSTCONDITION_FAILED' }, 500);
+        let restoredSha256: string;
+        if (proposal.operation === 'create') {
+          if (!capability.removeCreatedFile || !proposal.createdIdentity) throw new Error('NATIVE_WORKSPACE_FS_UNAVAILABLE');
+          await capability.removeCreatedFile(path, proposal.updatedSha256, proposal.createdIdentity);
+          restoredSha256 = proposal.originalSha256;
+        } else {
+          const result = await capability.replaceFile(path, proposal.updatedSha256, Buffer.from(proposal.oldContent, 'utf8'));
+          if (result.updatedSha256 !== proposal.originalSha256) return c.json({ error: 'ROLLBACK_POSTCONDITION_FAILED' }, 500);
+          restoredSha256 = result.updatedSha256;
+        }
         await assertWorkspaceDirectoryIdentity(identity);
         store.setPatchProposalState(projectId, proposalId, 'rolling-back', 'rolled-back');
-        const response = { rolledBack: true, path, restoredSha256: result.updatedSha256 };
+        const response = { rolledBack: true, path, restoredSha256 };
         return Value.Check(patchRollbackResponse, response) ? c.json(response) : c.json({ error: 'PATCH_CONTRACT_INVALID' }, 502);
       } catch {
         if (store.getPatchProposal(projectId, proposalId)?.state === 'rolling-back') {
           try {
-            const current = createHash('sha256').update(await capability.readFile(path, 65_536)).digest('hex');
+            const current = await workspaceFileHash(capability, path);
             await assertWorkspaceDirectoryIdentity(identity);
-            if (current === proposal.originalSha256) {
+            if (current === (proposal.operation === 'create' ? null : proposal.originalSha256)) {
               store.setPatchProposalState(projectId, proposalId, 'rolling-back', 'rolled-back');
-              const response = { rolledBack: true, path, restoredSha256: current };
+              const response = { rolledBack: true, path, restoredSha256: proposal.originalSha256 };
               return Value.Check(patchRollbackResponse, response) ? c.json(response) : c.json({ error: 'PATCH_CONTRACT_INVALID' }, 502);
             }
             if (current === proposal.updatedSha256) store.setPatchProposalState(projectId, proposalId, 'rolling-back', 'applied');

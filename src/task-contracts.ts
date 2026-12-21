@@ -503,11 +503,14 @@ const semanticState = Type.Union(['missing', 'ready', 'stale'].map(value => Type
 const semanticKnowledgeStatus = Type.Object({ state: semanticState, configured: Type.Boolean(), configurationError: Type.Optional(Type.Boolean()),
   model: Type.Optional(text), dimensions: Type.Optional(Type.Integer({ minimum: 1 })), chunks: Type.Optional(Type.Integer({ minimum: 0 })),
   indexedAt: Type.Optional(text) }, { additionalProperties: false });
-export const workspacePatchProposalInputSchema = Type.Object({
+export const workspacePatchProposalInputSchema = Type.Union([Type.Object({
   path: Type.String({ minLength: 1, maxLength: 1000 }),
   originalSha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
   content: Type.String({ maxLength: 65_536 })
-}, { additionalProperties: false });
+}, { additionalProperties: false }), Type.Object({
+  path: Type.String({ minLength: 1, maxLength: 1000 }), create: Type.Literal(true),
+  content: Type.String({ maxLength: 65_536 })
+}, { additionalProperties: false })]);
 const error = Type.Object({ error: text });
 const projectPermissionsResponseSchema = Type.Object({ ...projectPermissionsUpdateSchema.properties,
   updatedAt: Type.Union([Type.String(), Type.Null()]) }, { additionalProperties: false });

@@ -135,6 +135,19 @@ impl WorkspaceRoot {
     }
 
     #[napi]
+    pub fn create_file(&self, relative_path: String, content: Buffer, cancellation: Option<&CancellationToken>) -> Result<AsyncTask<CreateFileTask>> {
+        if content.len() > windows_fs::MAX_MUTATION_BYTES { return Err(to_napi_error(FsError::LimitExceeded)); }
+        Ok(AsyncTask::new(CreateFileTask { capability: self.capability()?, relative_path, content: content.to_vec(),
+            cancellation: cancellation.map(|value| value.inner.clone()).unwrap_or_else(Cancellation::new) }))
+    }
+
+    #[napi]
+    pub fn remove_created_file(&self, relative_path: String, expected_sha256: String, expected_identity: String, cancellation: Option<&CancellationToken>) -> Result<AsyncTask<RemoveCreatedFileTask>> {
+        Ok(AsyncTask::new(RemoveCreatedFileTask { capability: self.capability()?, relative_path, expected_sha256, expected_identity,
+            cancellation: cancellation.map(|value| value.inner.clone()).unwrap_or_else(Cancellation::new) }))
+    }
+
+    #[napi]
     pub fn create_skill_file(
         &self,
         name: String,
@@ -296,6 +309,28 @@ pub struct ReplaceFileTask {
     expected_sha256: String,
     replacement: Vec<u8>,
     cancellation: Cancellation,
+}
+
+pub struct CreateFileTask { capability: Arc<WorkspaceCapability>, relative_path: String, content: Vec<u8>, cancellation: Cancellation }
+#[napi(object)]
+pub struct NativeCreatedFile { pub sha256: String, pub identity: String }
+impl Task for CreateFileTask {
+    type Output = (String, String);
+    type JsValue = NativeCreatedFile;
+    fn compute(&mut self) -> Result<Self::Output> {
+        self.capability.create_file(&self.relative_path, &self.content, &self.cancellation).map_err(to_napi_error)
+    }
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> { Ok(NativeCreatedFile { sha256: output.0, identity: output.1 }) }
+}
+
+pub struct RemoveCreatedFileTask { capability: Arc<WorkspaceCapability>, relative_path: String, expected_sha256: String, expected_identity: String, cancellation: Cancellation }
+impl Task for RemoveCreatedFileTask {
+    type Output = ();
+    type JsValue = ();
+    fn compute(&mut self) -> Result<()> {
+        self.capability.remove_created_file(&self.relative_path, &self.expected_sha256, &self.expected_identity, &self.cancellation).map_err(to_napi_error)
+    }
+    fn resolve(&mut self, _env: Env, _output: ()) -> Result<()> { Ok(()) }
 }
 
 pub struct CreateSkillFileTask {

@@ -29,7 +29,7 @@ export async function prepareWorkspaceGitCommit(store: Store, projectId: string,
     const current = await readWorkspaceFile(identity, capability, addon, patch.path, signal);
     if (current.sha256 !== patch.updatedSha256) throw new Error('GIT_PATCH_CHANGED');
     const diff = await readWorkspaceGitDiff(identity, capability, addon, patch.path, signal);
-    if (!diff.tracked || diff.originalSha256 !== patch.originalSha256 || diff.modifiedSha256 !== patch.updatedSha256) {
+    if ((patch.operation === 'create' ? diff.tracked || diff.originalSha256 !== null : !diff.tracked || diff.originalSha256 !== patch.originalSha256) || diff.modifiedSha256 !== patch.updatedSha256) {
       throw new Error('GIT_PATCH_INCLUDES_PREEXISTING_CHANGES');
     }
     paths.add(patch.path);

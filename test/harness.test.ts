@@ -113,6 +113,39 @@ test('native agent can correct a stale patch precondition without writing the wo
 });
 
 
+test('native agent proposes a new file without writing it before approval', { skip: !nativeWorkspaceAddon }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'echa-create-proposal-'));
+  const previous = process.env.ECHA_WORKSPACE_ROOT;
+  const store = new Store(':memory:');
+  let registry: ModelRegistry | undefined;
+  try {
+    process.env.ECHA_WORKSPACE_ROOT = root;
+    const project = store.createProject('New file'), task = store.createTask(project.id, 'Propose a new module');
+    let turn = 0;
+    registry = new ModelRegistry([{ id: 'local', kind: 'local', baseUrl: 'http://127.0.0.1:11411/v1' }],
+      (async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).endsWith('/models')) return Response.json({ data: [{ id: 'local-model', capabilities: ['chat', 'tools'] }] });
+        const request = input instanceof Request ? input : new Request(input, init);
+        const body = await request.json() as { tools: Array<{ function: { name: string } }> };
+        assert.ok(body.tools.some(tool => tool.function.name === 'workspace_proposeCreate'));
+        const name = turn++ === 0 ? 'workspace_proposeCreate' : 'task_recordCompletion';
+        const args = name === 'workspace_proposeCreate' ? { path: 'module.ts', content: 'export const value = 1;\n' } : { evidence: 'New module proposal saved for review.' };
+        return Response.json({ choices: [{ message: { tool_calls: [{ type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] });
+      }) as typeof fetch);
+    const result = await new Harness(store, registry, root, undefined, undefined, nativeWorkspaceAddon!).runNext(project.id,
+      { privacy: 'local-only', workspaceRoot: root, taskId: task.id }, () => {});
+    assert.equal(result?.state, 'verifying', result?.evidence);
+    const proposal = store.db.prepare('SELECT id FROM patch_proposals WHERE task_id=?').get(task.id);
+    assert.ok(proposal);
+    assert.equal(store.getPatchProposal(project.id, String(proposal.id))?.operation, 'create');
+    assert.throws(() => readFileSync(join(root, 'module.ts')), { code: 'ENOENT' });
+  } finally {
+    registry?.dispose(); store.close();
+    if (previous === undefined) delete process.env.ECHA_WORKSPACE_ROOT; else process.env.ECHA_WORKSPACE_ROOT = previous;
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test('unplanned completion reminders renew only after actual tool progress', async () => {
   const root = mkdtempSync(join(tmpdir(), 'echa-reminder-progress-')), store = new Store(':memory:');
   writeFileSync(join(root, 'source.txt'), 'Observed source');

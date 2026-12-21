@@ -305,7 +305,7 @@ test('Codex Engineering API creates a reviewable proposal, waits for explicit ap
     const preview = await app.request(`/v1/projects/${project.id}/patch-proposals/${proposalId}`, { headers });
     assert.equal(preview.status, 200);
     assert.deepEqual(await preview.json(), {
-      id: proposalId, taskId: task.id, path: 'README.md', oldContent: originalContent, newContent: proposedContent,
+      id: proposalId, taskId: task.id, path: 'README.md', operation: 'replace', oldContent: originalContent, newContent: proposedContent,
       originalSha256, updatedSha256: proposedSha256, state: 'pending', grantExpiresAt: null,
       expiresAt: store.getPatchProposal(project.id, proposalId)?.expiresAt
     });

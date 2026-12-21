@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -34,7 +34,7 @@ test('schema 67 migrates existing projects without changing their data', () => {
   let store = new Store(path);
   try {
     const project = store.createProject('Existing');
-    store.db.exec('DROP TABLE project_repository_bindings; PRAGMA user_version=67');
+    store.db.exec('DROP TABLE project_repository_bindings; ALTER TABLE patch_proposals DROP COLUMN created_identity; ALTER TABLE patch_proposals DROP COLUMN operation; PRAGMA user_version=67');
     store.close(); store = new Store(path);
     assert.equal(store.getProject(project.id)?.name, 'Existing');
     assert.deepEqual(getProjectRepositoryBinding(store.db, project.id), { configured: false, name: null, revision: 0, updatedAt: null });
@@ -68,7 +68,7 @@ test('repository binding validates real Git roots, isolates projects and survive
     assert.equal(await setProjectRepositoryBinding(store.db, a.id, { workspaceRoot: null, revision: 0 }, root, signal), null);
     store.close(); store = new Store(dbPath);
     assert.equal(getProjectRepositoryBinding(store.db, b.id).configured, false);
-    assert.equal((await resolveProjectRepositoryBinding(store.db, a.id, root, signal))?.path, repo);
+    assert.equal((await resolveProjectRepositoryBinding(store.db, a.id, root, signal))?.path, realpathSync.native(repo));
     assert.equal(await resolveProjectRepositoryBinding(store.db, b.id, root, signal), undefined);
     await assert.rejects(resolveProjectRepositoryBinding(store.db, a.id, outside, signal), /WORKSPACE_NOT_AUTHORIZED/u);
     renameSync(repo, join(root, 'moved')); mkdirSync(repo);
@@ -104,7 +104,7 @@ test('task execution explicitly selects the bound repository and persists its au
     assert.equal((await run(b.id, { taskId: task.id, useProjectRepository: true })).status, 409);
     const result = await run(a.id, { taskId: task.id, useProjectRepository: true, privacy: 'local-only' });
     assert.equal(result.status, 200);
-    assert.equal(observedWorkspace, repo);
+    assert.equal(observedWorkspace, realpathSync.native(repo));
     assert.ok(store.events(a.id).some(event => event.type === 'task.execution-bound' && (event.payload as { taskId?: string }).taskId === task.id));
     assert.notEqual(store.getTask(a.id, task.id)?.state, 'queued');
     assert.equal(store.getTaskWorkspaceIdentity(b.id, task.id), undefined);

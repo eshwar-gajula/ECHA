@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { assertWorkspaceDirectoryIdentity, type WorkspaceDirectoryIdentity } from './workspace-boundary.js';
@@ -35,7 +35,8 @@ export async function workspaceGitContext(identity: WorkspaceDirectoryIdentity, 
       if (/^(?:include\.|includeif\.|core\.worktree$|extensions\.)/u.test(key)) return unavailable;
     }
     const root = await realpath(resolve(await git(['rev-parse', '--show-toplevel'])));
-    if (process.platform === 'win32' ? root.toLowerCase() !== identity.path.toLowerCase() : root !== identity.path) return unavailable;
+    const rootIdentity = await stat(root, { bigint: true });
+    if (!rootIdentity.isDirectory() || rootIdentity.dev.toString() !== identity.device || rootIdentity.ino.toString() !== identity.inode) return unavailable;
     const branch = await git(['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => null);
     const commit = await git(['rev-parse', '--verify', 'HEAD']).catch(() => null);
     signal.throwIfAborted();

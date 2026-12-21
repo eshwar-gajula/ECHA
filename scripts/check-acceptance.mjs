@@ -57,10 +57,11 @@ export function verifyAcceptanceEvidence(root, id, reference) {
   if (!reference || typeof reference.path !== 'string' || typeof reference.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/u.test(reference.sha256) || !/^docs\/implementation\/evidence\/[A-Za-z0-9._/-]+\.json$/u.test(reference.path)) return false;
   try {
-    const base = realpathSync(resolve(root, 'docs/implementation/evidence'));
-    const path = resolve(root, reference.path);
+    const canonicalRoot = realpathSync.native(root);
+    const base = resolve(canonicalRoot, 'docs/implementation/evidence');
+    const path = resolve(canonicalRoot, reference.path);
     const rel = relative(base, path);
-    if (!rel || rel.startsWith('..') || isAbsolute(rel) || realpathSync(path) !== path) return false;
+    if (!rel || rel.startsWith('..') || isAbsolute(rel) || realpathSync.native(path) !== path) return false;
     const bytes = readAcceptanceReceipt(path);
     if (createHash('sha256').update(bytes).digest('hex') !== reference.sha256) return false;
     const receipt = JSON.parse(bytes.toString('utf8'));
@@ -75,7 +76,7 @@ export function verifyAcceptanceEvidence(root, id, reference) {
     env.GIT_OPTIONAL_LOCKS = '0';
     const git = (...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8', windowsHide: true, timeout: 5000 });
     const top = git('rev-parse', '--show-toplevel');
-    if (top.status !== 0 || realpathSync(top.stdout.trim()) !== realpathSync(root)) return false;
+    if (top.status !== 0 || realpathSync.native(top.stdout.trim()) !== canonicalRoot) return false;
     const commit = git('rev-parse', '--verify', receipt.sourceCommit + '^{commit}');
     if (commit.status !== 0 || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(commit.stdout.trim())) return false;
     const source = commit.stdout.trim();

@@ -49,11 +49,14 @@ export async function auditResearchCitationQuotes(claims: readonly CitationClaim
     const citedLines = lines.slice(citation.startLine - 1, citation.endLine);
     const found = quoteContext.kind !== 'not-found';
     const claim = statementText(item.claim);
-    const verbatim = found && claim.length >= 8 && !/[?!]/u.test(claim) && claim === statementText(quote) &&
+    const verbatim = quoteContext.kind === 'complete-lines' && !quoteContext.additionalMatches && claim.length >= 8 && !/[?!]/u.test(claim) && claim === statementText(quote) &&
       citedLines.some(line => statementText(line) === claim);
     // A unique quotation may omit the negation in its original line. Compare the
     // complete line before allowing a reviewer to finalize the claim.
-    const match = quoteContext.kind === 'complete-lines' || quoteContext.kind === 'partial-lines' ? quoteContext.matches[0] : undefined;
+    // An ambiguous quotation may occur in both an assertion and a denial.
+    // A single occurrence is necessary before attributing its polarity.
+    const match = (quoteContext.kind === 'complete-lines' || quoteContext.kind === 'partial-lines') && !quoteContext.additionalMatches
+      ? quoteContext.matches[0] : undefined;
     const opposed = !!match && match.startLine === match.endLine &&
       hasOpposingResearchStatement(item.claim, lines[match.startLine - 1]!);
     result.push({ claim: item.claim, citation, status: found ? 'supported-quote' : 'unsupported-quote',

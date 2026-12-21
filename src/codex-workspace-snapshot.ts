@@ -182,7 +182,11 @@ export async function createCodexWorkspaceSnapshot(sourceIdentity: WorkspaceDire
   await assertWorkspaceDirectoryIdentity(sourceIdentity);
   signal?.throwIfAborted();
   const sourceRoot = sourceIdentity.path;
-  const tempRoot = await mkdtemp(join(tmpdir(), SNAPSHOT_PREFIX));
+  // Windows may expose TMP through an 8.3 alias. Create the snapshot under
+  // the canonical parent so its captured identity and disposal path agree.
+  const canonicalTemp = await realpath(tmpdir()).catch(() => undefined);
+  if (!canonicalTemp) throw new Error('CODEX_SNAPSHOT_UNAVAILABLE');
+  const tempRoot = await mkdtemp(join(canonicalTemp, SNAPSHOT_PREFIX));
   const tempMarker = markerPathFor(tempRoot);
   try { await writeFile(tempMarker, markerContentsFor(tempRoot), { flag: 'wx', mode: 0o600 }); }
   catch {

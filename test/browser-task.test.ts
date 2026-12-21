@@ -253,7 +253,7 @@ test('screenshot capture rejects a changed document after CDP returns the screen
 });
 
 test('installed Edge or Chrome captures one bounded approved viewport screenshot without persisting pixels', {
-  skip: !executable && 'Chrome or Edge executable unavailable', timeout: 45_000
+  skip: !executable && 'Chrome or Edge executable unavailable', timeout: 90_000
 }, async () => {
   const local = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -16,7 +16,7 @@ test('Git resolution excludes workspace and relative PATH entries', async () => 
       await writeFile(join(directory, name), 'fixture'); await chmod(join(directory, name), 0o755);
     }
     process.env.PATH = ['.', workspace, trusted].join(delimiter);
-    assert.equal(await resolveWorkspaceGit(workspace, new AbortController().signal), join(trusted, name));
+    assert.equal(await resolveWorkspaceGit(workspace, new AbortController().signal), await realpath(join(trusted, name)));
     process.env.PATH = ['.', workspace].join(delimiter);
     await assert.rejects(resolveWorkspaceGit(workspace, new AbortController().signal), /WORKSPACE_GIT_UNAVAILABLE/u);
     const aborted = new AbortController(); aborted.abort();

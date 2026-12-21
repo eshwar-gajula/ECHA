@@ -1712,7 +1712,7 @@ export function createApi(token: string) {
     cancelTaskRun: (projectId: string, taskId: string) => request<{ cancellationRequested: boolean; task?: Task }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/cancel-run`, { method: 'POST' }),
     verifyTask: (projectId: string, taskId: string, evidence: string, claims: Array<{ kind: 'workspace.readText'; path: string; sha256: string }>, assignmentDecision?: 'accept' | 'reject', manualReviewDecision?: 'accept' | 'reject', workspaceEvidenceIds?: string[], workspaceReview?: WorkspaceReviewAcknowledgment) => request<Task>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/verify`, { method: 'POST', body: JSON.stringify({ evidence, claims, ...(assignmentDecision ? { assignmentDecision } : {}), ...(manualReviewDecision ? { manualReviewDecision } : {}), ...(workspaceEvidenceIds ? { workspaceEvidenceIds } : {}), ...(workspaceReview ? { workspaceReview } : {}) }) }),
     approveWorkspaceWrite: (projectId: string, taskId: string, path: string, originalSha256: string, updatedSha256: string) => request<{ approvalId: string }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/approvals/workspace-write`, { method: 'POST', body: JSON.stringify({ path, originalSha256, updatedSha256 }) }),
-    patchProposal: (projectId: string, proposalId: string) => request<{ id: string; taskId: string; path: string; oldContent: string; newContent: string; originalSha256: string; updatedSha256: string; expiresAt: string; state: 'pending' | 'approved'; grantExpiresAt: string | null }>(`/v1/projects/${encodeURIComponent(projectId)}/patch-proposals/${encodeURIComponent(proposalId)}`),
+    patchProposal: (projectId: string, proposalId: string) => request<{ id: string; taskId: string; path: string; operation: 'replace' | 'create'; oldContent: string; newContent: string; originalSha256: string; updatedSha256: string; expiresAt: string; state: 'pending' | 'approved'; grantExpiresAt: string | null }>(`/v1/projects/${encodeURIComponent(projectId)}/patch-proposals/${encodeURIComponent(proposalId)}`),
     taskPatchProposals: (projectId: string, taskId: string, cursor?: string) => request<{ items: Array<{ id: string; path: string; originalSha256: string; updatedSha256: string; createdAt: string; expiresAt: string; state: 'pending' | 'approved' | 'applying' | 'rolling-back'; grantExpiresAt: string | null }>; nextCursor: string | null }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/patch-proposals${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
     workspaceDirectory: (projectId: string, taskId: string, path: string, signal?: AbortSignal) => {
       const query = new URLSearchParams({ path });
@@ -1749,7 +1749,7 @@ export function createApi(token: string) {
       return result.url;
     },
     workspaceCheckpoints: (projectId: string, taskId: string, signal?: AbortSignal) =>
-      request<{ checkpoints: Array<{ id: string; path: string; originalSha256: string; updatedSha256: string; createdAt: string }> }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/workspace/checkpoints`, { signal }),
+      request<{ checkpoints: Array<{ id: string; path: string; operation: 'replace' | 'create'; originalSha256: string; updatedSha256: string; createdAt: string }> }>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/workspace/checkpoints`, { signal }),
     restoreWorkspaceCheckpoint: (projectId: string, taskId: string, id: string) =>
       request<WorkspacePatchProposal>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/workspace/checkpoints/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
     testWorkspace: (projectId: string, taskId: string, signal?: AbortSignal, paths: string[] = []) => {
@@ -1824,7 +1824,7 @@ export function createApi(token: string) {
       return request<{ path: string; original: string; modified: string; originalSha256: string | null; modifiedSha256: string; tracked: boolean }>(
         `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/workspace/git-diff?${query}`, { signal });
     },
-    createWorkspacePatchProposal: (projectId: string, taskId: string, input: { path: string; originalSha256: string; content: string }) =>
+    createWorkspacePatchProposal: (projectId: string, taskId: string, input: { path: string; originalSha256: string; content: string } | { path: string; create: true; content: string }) =>
       request<WorkspacePatchProposal>(`/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/workspace/patch-proposals`, {
         method: 'POST', body: JSON.stringify(input)
       }),

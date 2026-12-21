@@ -148,6 +148,30 @@ test('authenticated Developer file browser is task-bound, filters private data, 
     assert.equal((await app.request(restoreBase + '/approve', { method: 'POST', headers })).status, 201);
     assert.equal((await app.request(restoreBase + '/apply', { method: 'POST', headers })).status, 200);
     assert.equal(readFileSync(join(selectedRoot, 'src', 'index.ts'), 'utf8'), preview.text);
+    const create = (path: string, content = 'export const created = true;\n') => app.request(base + '/patch-proposals', {
+      method: 'POST', headers, body: JSON.stringify({ path, create: true, content })
+    });
+    const existing = await create('src/index.ts');
+    assert.equal(existing.status, 409, await existing.text());
+    assert.equal((await create('../outside.ts')).status, 400);
+    assert.equal((await create('src/.env')).status, 403);
+    const creation = await create('src/new.ts');
+    assert.equal(creation.status, 201);
+    const createdId = (await creation.json() as { id: string }).id;
+    const createdUrl = `/v1/projects/${project.id}/patch-proposals/${createdId}`;
+    const createdReview = await (await app.request(createdUrl, { headers })).json() as { operation: string };
+    assert.equal(createdReview.operation, 'create');
+    assert.equal((await app.request(createdUrl + '/apply', { method: 'POST', headers })).status, 409);
+    assert.equal((await app.request(createdUrl + '/approve', { method: 'POST', headers })).status, 201);
+    assert.equal((await app.request(createdUrl + '/apply', { method: 'POST', headers })).status, 200);
+    const newPath = join(selectedRoot, 'src', 'new.ts');
+    assert.equal(readFileSync(newPath, 'utf8'), 'export const created = true;\n');
+    writeFileSync(newPath, 'user edit');
+    assert.equal((await app.request(createdUrl + '/rollback', { method: 'POST', headers })).status, 409);
+    assert.equal(readFileSync(newPath, 'utf8'), 'user edit');
+    writeFileSync(newPath, 'export const created = true;\n');
+    assert.equal((await app.request(createdUrl + '/rollback', { method: 'POST', headers })).status, 200);
+    assert.throws(() => readFileSync(newPath), { code: 'ENOENT' });
     const html = '<!doctype html><html><body><button onclick="this.textContent=\'Clicked\'">Preview</button></body></html>';
     writeFileSync(join(selectedRoot, 'index.html'), html);
     const previewUrl = base + '/preview?path=index.html';

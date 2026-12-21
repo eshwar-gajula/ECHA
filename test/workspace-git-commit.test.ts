@@ -17,6 +17,38 @@ import { setProjectPermissions } from '../src/project-permissions.js';
 
 const addon = loadNativeWorkspaceAddon();
 
+test('reviewed new files enter an isolated Git checkpoint without staging unrelated work', { skip: !addon }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'echa-git-create-'));
+  const store = new Store(':memory:');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, windowsHide: true, stdio: 'pipe' }).toString().trim();
+  try {
+    git('init', '-b', 'main');
+    writeFileSync(join(directory, 'existing.ts'), 'original\n');
+    git('add', '--', 'existing.ts');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Initial');
+    writeFileSync(join(directory, 'existing.ts'), 'user change\n');
+    writeFileSync(join(directory, 'created.ts'), 'new content\n');
+    const identity = await captureWorkspaceDirectoryIdentity(directory); assert.ok(identity);
+    const capability = addon!.openWorkspaceRoot(identity.path, identity.device, identity.inode);
+    try {
+      const project = store.createProject('Project'), task = store.createTask(project.id, 'Task');
+      store.transitionTask(project.id, task.id, task.revision, 'running');
+      const patch = store.createPatchProposal(project.id, task.id, 'created.ts', '', 'new content\n', new Date(Date.now() + 60_000).toISOString(), undefined, 'create');
+      store.setPatchProposalState(project.id, patch.id, 'pending', 'applying');
+      store.setPatchProposalApplied(project.id, patch.id, 'fixture');
+      const signal = new AbortController().signal;
+      const prepared = await prepareWorkspaceGitCommit(store, project.id, task.id, identity, capability, addon!, [patch.id], signal);
+      const result = await executeWorkspaceGitCommit(store, { projectId: project.id, taskId: task.id, identity, patchIds: [patch.id],
+        fingerprint: prepared.fingerprint, message: 'Add reviewed file', expiresAt: Date.now() + 300_000 }, identity, capability, addon!, signal);
+      assert.equal(result.status, 'committed');
+      assert.equal(git('show', 'HEAD:created.ts'), 'new content');
+      assert.equal(git('show', 'HEAD:existing.ts'), 'original');
+      assert.equal(git('diff', '--cached', '--name-only'), '');
+      assert.equal(readFileSync(join(directory, 'existing.ts'), 'utf8'), 'user change\n');
+    } finally { capability.close?.(); }
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('Git commit approvals are bounded, scoped, expiring and one-use', () => {
   let now = 100;
   const approvals = new WorkspaceGitCommitApprovals(() => now);

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -18,7 +18,9 @@ export function observeReleaseSource(directory) {
     return result.stdout;
   };
   try {
-    if (realpathSync(git('rev-parse', '--show-toplevel').trim()) !== realpathSync(resolve(directory))) return { state: 'unavailable' };
+    const top = statSync(git('rev-parse', '--show-toplevel').trim(), { bigint: true });
+    const requested = statSync(resolve(directory), { bigint: true });
+    if (!top.isDirectory() || !requested.isDirectory() || top.dev !== requested.dev || top.ino !== requested.ino) return { state: 'unavailable' };
     const commit = git('rev-parse', '--verify', 'HEAD^{commit}').trim();
     const tree = git('rev-parse', '--verify', 'HEAD^{tree}').trim();
     if (!objectId.test(commit) || !objectId.test(tree)) return { state: 'unavailable' };

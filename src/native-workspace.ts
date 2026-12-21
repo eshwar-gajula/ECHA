@@ -35,6 +35,7 @@ export interface NativeWorkspaceReplaceResult {
   updatedSha256: string;
   rollbackId?: string;
 }
+export interface NativeCreatedFile { sha256: string; identity: string }
 
 export interface NativeWorkspaceCancellationToken {
   cancel(): void;
@@ -64,6 +65,10 @@ export interface NativeWorkspaceRoot {
     replacement: Buffer,
     cancellation?: NativeWorkspaceCancellationToken,
   ): Promise<NativeWorkspaceReplaceResult>;
+  /** Create a new file in an existing directory. Publication never replaces an entry. */
+  createFile?(relativePath: string, content: Buffer, cancellation?: NativeWorkspaceCancellationToken): Promise<NativeCreatedFile>;
+  /** Remove only a regular file whose current bytes match the reviewed creation. */
+  removeCreatedFile?(relativePath: string, expectedSha256: string, identity: string, cancellation?: NativeWorkspaceCancellationToken): Promise<void>;
   /** Creates .echa/skills/<name>/SKILL.md with safe directory provisioning. Never overwrites. */
   createSkillFile?(
     name: string,
@@ -167,6 +172,8 @@ function asNativeWorkspaceAddon(value: unknown): NativeWorkspaceAddon | undefine
       if (!isRecord(root) || !isFunction(root.readFile) || !isFunction(root.listDirectory) || !isFunction(root.searchText) ||
           !isFunction(root.replaceFile) || !isFunction(root.rollbackFile) ||
           (root.createSkillFile !== undefined && !isFunction(root.createSkillFile)) ||
+          (root.createFile !== undefined && !isFunction(root.createFile)) ||
+          (root.removeCreatedFile !== undefined && !isFunction(root.removeCreatedFile)) ||
           (root.close !== undefined && !isFunction(root.close))) {
         throw new NativeWorkspaceUnavailableError();
       }
@@ -175,6 +182,10 @@ function asNativeWorkspaceAddon(value: unknown): NativeWorkspaceAddon | undefine
         listDirectory: (relativePath, maxEntries, cancellation) => Reflect.apply(root.listDirectory as (...args: unknown[]) => unknown, root, [relativePath, maxEntries, cancellation]) as Promise<NativeWorkspaceDirectoryPage>,
         searchText: (query, maxFiles, maxBytes, maxMatches, cancellation) => Reflect.apply(root.searchText as (...args: unknown[]) => unknown, root, [query, maxFiles, maxBytes, maxMatches, cancellation]) as Promise<NativeWorkspaceSearchPage>,
         replaceFile: (relativePath, expectedSha256, replacement, cancellation) => Reflect.apply(root.replaceFile as (...args: unknown[]) => unknown, root, [relativePath, expectedSha256, replacement, cancellation]) as Promise<NativeWorkspaceReplaceResult>,
+        ...(root.createFile === undefined ? {} : { createFile: (path: string, content: Buffer, cancellation?: NativeWorkspaceCancellationToken) =>
+          Reflect.apply(root.createFile as (...args: unknown[]) => unknown, root, [path, content, cancellation]) as Promise<NativeCreatedFile> }),
+        ...(root.removeCreatedFile === undefined ? {} : { removeCreatedFile: (path: string, hash: string, identity: string, cancellation?: NativeWorkspaceCancellationToken) =>
+          Reflect.apply(root.removeCreatedFile as (...args: unknown[]) => unknown, root, [path, hash, identity, cancellation]) as Promise<void> }),
         ...(root.createSkillFile === undefined ? {} : { createSkillFile: (name: string, content: Buffer, cancellation?: NativeWorkspaceCancellationToken) =>
           Reflect.apply(root.createSkillFile as (...args: unknown[]) => unknown, root, [name, content, cancellation]) as Promise<string> }),
         rollbackFile: (rollbackId, expectedCurrentSha256, cancellation) => Reflect.apply(root.rollbackFile as (...args: unknown[]) => unknown, root, [rollbackId, expectedCurrentSha256, cancellation]) as Promise<NativeWorkspaceReplaceResult>,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -34,7 +34,7 @@ test('skill creation API binds reviewed workspace and refuses overwrite and fore
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     const reviewed = await response.json() as { workspaceRoot: string; fingerprint: string };
-    assert.equal(reviewed.workspaceRoot, workspace);
+    assert.equal(reviewed.workspaceRoot, realpathSync.native(workspace));
     assert.match(reviewed.fingerprint, /^[a-f0-9]{64}$/);
     assert.equal((await app.request(`${base}/review/source`, { method: 'POST', headers, body: JSON.stringify({ content }) })).status, 400);
     assert.equal((await create(reviewed.fingerprint, other.id)).status, 409);

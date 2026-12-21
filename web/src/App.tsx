@@ -729,7 +729,7 @@ export function App() {
   const [pluginSkill, setPluginSkill] = useState<PluginSkill | null>(null);
   const [terminalApprovalId, setTerminalApprovalId] = useState('');
   const [patchProposalIds, setPatchProposalIds] = useState<string[]>([]);
-  const [patchProposal, setPatchProposal] = useState<{ id: string; taskId: string; path: string; oldContent: string; newContent: string; originalSha256: string; updatedSha256: string; expiresAt: string; state: 'pending' | 'approved'; grantExpiresAt: string | null } | null>(null);
+  const [patchProposal, setPatchProposal] = useState<{ id: string; taskId: string; path: string; operation: 'replace' | 'create'; oldContent: string; newContent: string; originalSha256: string; updatedSha256: string; expiresAt: string; state: 'pending' | 'approved'; grantExpiresAt: string | null } | null>(null);
   const [approvedPatchId, setApprovedPatchId] = useState('');
   const [approvedPatchProposalId, setApprovedPatchProposalId] = useState('');
   const [rejectingPatchId, setRejectingPatchId] = useState('');
@@ -2895,16 +2895,14 @@ export function App() {
     </section>;
   }
 
-  async function createDeveloperPatchProposal(input: { projectId: string; taskId: string; path: string; originalSha256: string; content: string }) {
+  async function createDeveloperPatchProposal(input: { projectId: string; taskId: string; path: string; content: string } & ({ originalSha256: string } | { create: true })) {
     const projectId = activeProjectId;
     const projectScopeGeneration = activeProjectScopeRef.current.generation;
-    if (!client || !projectId || input.projectId !== projectId || selectedWorkspaceTask?.id !== input.taskId ||
-        selectedWorkspaceTask.state !== 'running' || developerStateProjectId !== projectId) {
-      throw new Error('The selected engineering task or project changed. Reopen the file before proposing a change.');
-    }
-    const proposalResult = await client.createWorkspacePatchProposal(projectId, input.taskId, {
-      path: input.path, originalSha256: input.originalSha256, content: input.content
-    });
+    if (!client || !projectId || input.projectId !== projectId) throw new Error('PROJECT_SCOPE_CHANGED');
+    if (selectedWorkspaceTask?.id !== input.taskId || selectedWorkspaceTask.state !== 'running') throw new Error('TASK_SCOPE_CHANGED');
+    const proposalResult = await client.createWorkspacePatchProposal(projectId, input.taskId, 'create' in input
+      ? { path: input.path, create: true, content: input.content }
+      : { path: input.path, originalSha256: input.originalSha256, content: input.content });
     if (!matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) return;
     const proposal = await client.patchProposal(projectId, proposalResult.id);
     if (!matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) return;
@@ -3060,7 +3058,7 @@ export function App() {
       setApprovedPatchId(approval.approvalId); setApprovedPatchProposalId(proposal.id);
       setPatchReviewTime(Date.now());
       setPatchProposal(current => current?.id === proposal.id ? { ...current, state: 'approved', grantExpiresAt: new Date(Date.now() + approval.expiresInSeconds * 1000).toISOString() } : current);
-      setNotice(`Approved the exact replacement for ${proposal.path}. Apply it only after reviewing the approved content.`);
+      setNotice(`Approved the exact ${proposal.operation === 'create' ? 'creation' : 'replacement'} for ${proposal.path}. Apply it after reviewing the approved content.`);
       void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(projectId) });
       setError('');
     } catch (problem) { if (matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) setError(friendlyError(problem)); }
@@ -3107,10 +3105,13 @@ export function App() {
     const projectScopeGeneration = activeProjectScopeRef.current.generation;
     if (!client || !projectId || developerStateProjectId !== projectId || !approvedPatchProposalId) return;
     try {
+      const proposal = patchProposal?.id === approvedPatchProposalId ? patchProposal : await client.patchProposal(projectId, approvedPatchProposalId);
+      if (!matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) return;
+      if (proposal.operation === 'create' && !window.confirm(`Remove the created file ${proposal.path}? Removal is allowed only if its identity and contents still match.`)) return;
       const result = await client.rollbackPatchProposal(projectId, approvedPatchProposalId);
       if (!matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) return;
       void queryClient.invalidateQueries({ queryKey: ['workspace-checkpoints', projectId] });
-      setNotice(`Restored the original contents of ${result.path}.`); setApprovedPatchId(''); setApprovedPatchProposalId(''); setError('');
+      setNotice(`Rolled back the approved change to ${result.path}.`); setApprovedPatchId(''); setApprovedPatchProposalId(''); setError('');
       setAppliedPatchId(''); setPatchProposal(null);
     } catch (problem) { if (matchesProjectScope(activeProjectScopeRef.current, projectId, projectScopeGeneration)) setError(friendlyError(problem)); }
   }
@@ -3802,9 +3803,9 @@ export function App() {
                 <p className="help-text">The applied change was confirmed.</p><Button variant="destructive" type="button" onClick={() => void rollbackApprovedPatch()}>Rollback applied change</Button>
               </section>}
               {currentPatchProposal && currentPatchProposal.taskId === selectedWorkspaceTask.id && <section className="inline-form" aria-label="Patch proposal review">
-                <h3>Proposed file change</h3><p><strong>{currentPatchProposal.path}</strong></p>
+                <h3>{currentPatchProposal.operation === 'create' ? 'Proposed new file' : 'Proposed file change'}</h3><p><strong>{currentPatchProposal.path}</strong></p>
                 <p className="help-text">This proposal is bound to the current and proposed SHA-256 hashes. Review both contents before approval.</p>
-                <label htmlFor="task-patch-before">Current contents</label><pre id="task-patch-before" className="patch-preview">{currentPatchProposal.oldContent}</pre>
+                <label htmlFor="task-patch-before">{currentPatchProposal.operation === 'create' ? 'Current state · file absent' : 'Current contents'}</label><pre id="task-patch-before" className="patch-preview">{currentPatchProposal.oldContent}</pre>
                 <label htmlFor="task-patch-after">Proposed contents</label><pre id="task-patch-after" className="patch-preview">{currentPatchProposal.newContent}</pre>
                 <div className="knowledge-actions">{appliedPatchId === currentPatchProposal.id
                   ? <p className="help-text" role="status">The change was applied. You can restore the previous contents.</p>
@@ -3916,7 +3917,7 @@ export function App() {
                 {currentPatchProposalIds.map(id => <Button key={id} variant="outline" size="sm" type="button" onClick={() => void loadPatchProposal(id)}>
                   Review proposal {id.slice(0, 8)}</Button>)}</section>}
               {currentPatchProposal && <section className="inline-form" aria-label="Patch proposal preview">
-                <h3>Proposed file replacement</h3><p><strong>{currentPatchProposal.path}</strong></p>
+                <h3>{currentPatchProposal.operation === 'create' ? 'Proposed new file' : 'Proposed file replacement'}</h3><p><strong>{currentPatchProposal.path}</strong></p>
                 <p className="help-text">Before: {currentPatchProposal.originalSha256}<br />After: {currentPatchProposal.updatedSha256}</p>
                 <label htmlFor="developer-patch-before">Current contents</label><pre id="developer-patch-before" className="patch-preview">{currentPatchProposal.oldContent}</pre>
                 <label htmlFor="developer-patch-after">Proposed contents</label><pre id="developer-patch-after" className="patch-preview">{currentPatchProposal.newContent}</pre>

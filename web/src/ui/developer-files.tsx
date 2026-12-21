@@ -58,7 +58,7 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
   projectScopeGeneration: number;
   onVerifyEvidence: (ids: string[], review?: WorkspaceReviewAcknowledgment) => Promise<boolean>;
   onRestoreCheckpoint: (id: string) => Promise<void>;
-  onCreatePatch: (input: { projectId: string; taskId: string; path: string; originalSha256: string; content: string }) => Promise<void>;
+  onCreatePatch: (input: { projectId: string; taskId: string; path: string; content: string } & ({ originalSha256: string } | { create: true })) => Promise<void>;
 }) {
   const [directory, setDirectory] = useState('');
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -73,6 +73,16 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
   const [patchBusy, setPatchBusy] = useState(false);
   const [patchError, setPatchError] = useState('');
   const [patchStatus, setPatchStatus] = useState('');
+  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+  const [newFileContent, setNewFileContent] = useState('');
+  const [newFileBusy, setNewFileBusy] = useState(false);
+  const [newFileError, setNewFileError] = useState('');
+  const newFileInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setNewFileOpen(false); setNewFileName(''); setNewFileContent(''); setNewFileError('');
+  }, [projectId, taskId, projectScopeGeneration]);
+  useEffect(() => { if (newFileOpen) newFileInput.current?.focus(); }, [newFileOpen]);
   const [draftConfirm, setDraftConfirm] = useState<{ action: 'discard' | 'reload'; key: string; text: string } | null>(null);
   const draftConfirmRef = useRef<typeof draftConfirm>(null);
   const cancelDraftConfirm = useRef<HTMLButtonElement>(null);
@@ -138,6 +148,10 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
     staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false
   });
   const restore = useMutation({ mutationFn: onRestoreCheckpoint });
+  const [removeCheckpoint, setRemoveCheckpoint] = useState<string | null>(null);
+  const removeCreated = useMutation({ mutationFn: (id: string) => client.rollbackPatchProposal(projectId, id),
+    onSuccess: () => { setRemoveCheckpoint(null); void checkpoints.refetch(); void directoryQuery.refetch(); } });
+  useEffect(() => { setRemoveCheckpoint(null); removeCreated.reset(); }, [projectId, taskId, projectScopeGeneration]);
   const review = independentReview.data;
   const reviewFindings = review?.findings.filter(finding => finding.severity === 'review') ?? [];
   const findingKey = (finding: { path: string; line: number; rule: string }) => JSON.stringify([finding.path, finding.line, finding.rule]);
@@ -280,6 +294,22 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
     finally { setPatchBusy(false); }
   }
 
+  async function submitNewFile(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!taskId || taskState !== 'running' || newFileBusy) return;
+    const name = newFileName.trim();
+    if (!name || name === '.' || name === '..' || /[\\/:\x00-\x1f\x7f]/u.test(name) || new TextEncoder().encode(newFileContent).byteLength > 65_536) {
+      setNewFileError('Enter a file name without separators and keep the content under 64 KiB.'); return;
+    }
+    setNewFileBusy(true); setNewFileError(''); setPatchStatus('');
+    try {
+      await onCreatePatch({ projectId, taskId, path: directory ? `${directory}/${name}` : name, create: true, content: newFileContent });
+      setNewFileOpen(false); setNewFileName(''); setNewFileContent('');
+      setPatchStatus('New file submitted for review. The file will be created after approval and application.');
+    } catch (error) { setNewFileError(safeErrorMessage(error)); }
+    finally { setNewFileBusy(false); }
+  }
+
   return <section className="developer-files-panel" aria-labelledby="developer-files-title">
     <header className="developer-files-heading">
       <div><p className="developer-eyebrow">TASK-BOUND WORKSPACE</p><h2 id="developer-files-title">Files and editor</h2>
@@ -321,9 +351,17 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
       {checkpoints.data?.checkpoints.length === 0 && <p>No applied file changes for this task.</p>}
       {checkpoints.data && <ol>{checkpoints.data.checkpoints.map(item => <li key={item.id}>
         <strong>{item.path}</strong> · <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
-        {taskState === 'running' && <button type="button" disabled={restore.isPending} onClick={() => restore.mutate(item.id)}>Review restoration</button>}
+        {taskState === 'running' && (item.operation === 'create' ? <>
+          {removeCheckpoint === item.id ? <span role="group" aria-label={'Confirm removal of ' + item.path}>
+            <span>Remove this created file if its identity and contents still match?</span>
+            <button type="button" disabled={removeCreated.isPending} onClick={() => removeCreated.mutate(item.id)}>Confirm removal</button>
+            <button type="button" disabled={removeCreated.isPending} onClick={() => setRemoveCheckpoint(null)}>Cancel</button>
+          </span> : <button type="button" onClick={() => { removeCreated.reset(); setRemoveCheckpoint(item.id); }}>Review removal</button>}
+        </> : <button type="button" disabled={restore.isPending} onClick={() => restore.mutate(item.id)}>Review restoration</button>)}
       </li>)}</ol>}
       {restore.isError && <p role="alert">{safeErrorMessage(restore.error)}</p>}
+      {removeCreated.isError && <p role="alert">{safeErrorMessage(removeCreated.error)}</p>}
+      {removeCreated.isSuccess && <p role="status">Created file removed after checking its identity and contents.</p>}
     </section>}
 
     {workspaceCanBeRead && <section className="developer-validation" aria-label="Workspace source validation">
@@ -485,8 +523,19 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
           </section>}
 
           <div className="developer-file-list-heading"><h3>Files</h3>
+            {taskState === 'running' && <button type="button" disabled={newFileBusy || newFileOpen} onClick={() => setNewFileOpen(true)}>New file</button>}
             <button type="button" onClick={() => void directoryQuery.refetch()} disabled={directoryQuery.isFetching} aria-busy={directoryQuery.isFetching}>
               {directoryQuery.isFetching ? 'Refreshing…' : 'Refresh'}</button></div>
+          {newFileOpen && <form className="developer-workspace-context" onSubmit={event => void submitNewFile(event)} aria-label="Propose a new file">
+            <strong>Propose a new file</strong><p>Directory · {directory || 'Workspace'}. The directory must already exist.</p>
+            <label htmlFor="new-workspace-file">File name</label><input ref={newFileInput} id="new-workspace-file" value={newFileName} maxLength={255} disabled={newFileBusy}
+              onChange={event => setNewFileName(event.target.value)} placeholder="example.ts" required />
+            <label htmlFor="new-workspace-content">File contents</label><textarea id="new-workspace-content" value={newFileContent} disabled={newFileBusy}
+              onChange={event => setNewFileContent(event.target.value)} rows={8} />
+            {newFileError && <p role="alert">{newFileError}</p>}
+            <button type="submit" disabled={newFileBusy || !newFileName.trim()}>{newFileBusy ? 'Submitting…' : 'Submit for review'}</button>
+            <button type="button" disabled={newFileBusy} onClick={() => { setNewFileOpen(false); setNewFileName(''); setNewFileContent(''); setNewFileError(''); }}>Discard new file draft</button>
+          </form>}
           <nav className="developer-file-breadcrumbs" aria-label="Current directory">
             <button type="button" aria-current={directory === '' ? 'location' : undefined} onClick={event => navigateDirectory('', event.currentTarget, directory.split('/')[0])}>Workspace</button>
             {segments.map((segment, index) => {

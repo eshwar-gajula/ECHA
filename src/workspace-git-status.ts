@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { assertWorkspaceDirectoryIdentity, type WorkspaceDirectoryIdentity } from './workspace-boundary.js';
@@ -66,9 +66,9 @@ export async function inspectWorkspaceGit(identity: WorkspaceDirectoryIdentity, 
       throw new Error('WORKSPACE_GIT_UNSAFE_CONFIG');
     }
   }
-  const same = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
   const root = await realpath(resolve((await git(['rev-parse', '--show-toplevel'])).trim())).catch(() => '');
-  if (!same(root, identity.path)) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
+  const rootIdentity = root ? await stat(root, { bigint: true }).catch(() => undefined) : undefined;
+  if (!rootIdentity?.isDirectory() || rootIdentity.dev.toString() !== identity.device || rootIdentity.ino.toString() !== identity.inode) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
   // Ignore submodule worktree dirt while retaining staged gitlink changes.
   // `all` also hides staged gitlinks and can make a dirty index appear clean.
   const status = parseWorkspaceGitStatus(await git(['-c', 'status.submoduleSummary=false', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=dirty']));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -189,7 +189,7 @@ test('Harness opens one selected-workspace capability and releases it after the 
       CancellationToken: TestCancellationToken,
       openWorkspaceRoot(path, device, inode) {
         opened++;
-        assert.equal(path, root);
+        assert.equal(path, realpathSync.native(root));
         assert.equal(device, identity.dev.toString());
         assert.equal(inode, identity.ino.toString());
         return capability;

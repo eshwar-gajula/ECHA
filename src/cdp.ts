@@ -217,7 +217,9 @@ async function readBoundedCdpJson(response: Response, maximumBytes: number, endp
 }
 
 export async function fetchCdpMetadata(endpoint: 'version' | 'protocol', port: number, maximumBytes: number,
-  signal: AbortSignal = AbortSignal.timeout(3000), fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  // Chromium's protocol descriptor can take several seconds on a cold Windows runner.
+  // Keep the loopback request bounded while allowing the browser to finish starting.
+  signal: AbortSignal = AbortSignal.timeout(15_000), fetchImpl: typeof fetch = fetch): Promise<unknown> {
   if (!Number.isSafeInteger(port) || port < 1 || port > 65_535 || !Number.isSafeInteger(maximumBytes) || maximumBytes < 1) {
     throw new Error('Invalid CDP metadata request');
   }

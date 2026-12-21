@@ -70,24 +70,29 @@ function defaultCodexHomes(environment: NodeJS.ProcessEnv): string[] {
   return [...homes];
 }
 
+/** Resolve Windows short names even when the final profile directory does not exist yet. */
+async function canonicalExistingAncestor(path: string): Promise<string> {
+  try { return await realpath(path); }
+  catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    const parent = dirname(path);
+    if (code !== 'ENOENT' || parent === path) throw profileError();
+    return join(await canonicalExistingAncestor(parent), basename(path));
+  }
+}
+
 async function assertDistinctFromDefault(profilePath: string, environment: NodeJS.ProcessEnv): Promise<void> {
+  const canonicalProfile = await canonicalExistingAncestor(profilePath);
   for (const userHome of [homedir(), environment.USERPROFILE, environment.HOME]) {
     if (typeof userHome === 'string' && isAbsolute(userHome)) {
-      const normalizedHome = normalize(resolve(userHome));
-      if (isSameOrNested(profilePath, normalizedHome)) throw profileError();
+      const normalizedHome = await canonicalExistingAncestor(normalize(resolve(userHome)));
+      if (isSameOrNested(canonicalProfile, normalizedHome)) throw profileError();
     }
   }
   for (const defaultHome of defaultCodexHomes(environment)) {
     if (isSameOrNested(defaultHome, profilePath) || isSameOrNested(profilePath, defaultHome)) throw profileError();
-    try {
-      const canonicalDefault = await realpath(defaultHome);
-      if (isSameOrNested(canonicalDefault, profilePath) || isSameOrNested(profilePath, canonicalDefault)) throw profileError();
-    } catch (error) {
-      if (error instanceof EchaCodexProfileError) throw error;
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw profileError();
-      // A missing default profile is expected; it contains no data to compare.
-    }
+    const canonicalDefault = await canonicalExistingAncestor(defaultHome);
+    if (isSameOrNested(canonicalDefault, canonicalProfile) || isSameOrNested(canonicalProfile, canonicalDefault)) throw profileError();
   }
 }
 
@@ -131,7 +136,9 @@ async function checkCredentialEntryMetadata(profilePath: string): Promise<void> 
 async function validateManagedProfile(profilePath: string): Promise<void> {
   await ensureDirectoryPath(profilePath, false);
   const canonicalPath = await realpath(profilePath).catch(() => undefined);
-  if (!canonicalPath || pathKey(canonicalPath) !== pathKey(profilePath)) throw profileError();
+  // Windows temporary paths may use 8.3 names for an ordinary directory.
+  // ensureDirectoryPath checks each component for links before resolving it.
+  if (!canonicalPath) throw profileError();
 
   const directoryInfo = await lstat(profilePath).catch(() => undefined);
   if (!directoryInfo || directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory()) throw profileError();
@@ -532,7 +539,8 @@ export async function createIsolatedCodexAppServerClientFactory(
     await assertWorkspaceDirectoryIdentity(identity);
     await assertDistinctFromDefault(profilePath, sourceEnvironment);
     await validateManagedProfile(profilePath);
-    if (isSameOrNested(profilePath, identity.path) || isSameOrNested(identity.path, profilePath)) throw profileError();
+    const canonicalProfile = await canonicalExistingAncestor(profilePath);
+    if (isSameOrNested(canonicalProfile, identity.path) || isSameOrNested(identity.path, canonicalProfile)) throw profileError();
     await assertNoProjectCodexInputs(identity.path);
 
     const client = await connect({

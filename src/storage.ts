@@ -1958,6 +1958,11 @@ export class Store {
     if (Number(this.db.prepare('PRAGMA user_version').get()?.user_version) === 87) {
       this.transaction(() => { this.db.exec(PROJECT_IMAGE_ASSET_MIGRATION + ' PRAGMA user_version=88;'); });
     }
+    if (Number(this.db.prepare('PRAGMA user_version').get()?.user_version) === 88) {
+      this.transaction(() => { this.db.exec(`ALTER TABLE patch_proposals ADD COLUMN operation TEXT NOT NULL DEFAULT 'replace' CHECK(operation IN ('replace','create'));
+        ALTER TABLE patch_proposals ADD COLUMN created_identity TEXT;
+        PRAGMA user_version=89;`); });
+    }
   }
 
   private recoverTerminalSessions(): void {
@@ -7501,17 +7506,18 @@ export class Store {
       AND path=? AND original_sha256=? AND updated_sha256=? AND (? IS NULL OR instruction_fingerprint=?) LIMIT 1`).get(approvalId, taskId, scope, new Date().toISOString(), path, originalSha256, updatedSha256, instructionFingerprint ?? null, instructionFingerprint ?? null);
   }
 
-  createPatchProposal(projectId: string, taskId: string, path: string, oldContent: string, newContent: string, expiresAt: string, instructionFingerprint?: string): { id: string; originalSha256: string; updatedSha256: string } {
+  createPatchProposal(projectId: string, taskId: string, path: string, oldContent: string, newContent: string, expiresAt: string, instructionFingerprint?: string, operation: 'replace' | 'create' = 'replace'): { id: string; originalSha256: string; updatedSha256: string } {
     const task = this.getTask(projectId, taskId);
     if (!task) throw new Error('TASK_NOT_FOUND');
     if (task.state !== 'running') throw new Error('TASK_NOT_RUNNING');
     const originalSha256 = createHash('sha256').update(oldContent).digest('hex');
     const updatedSha256 = createHash('sha256').update(newContent).digest('hex');
+    if (operation === 'create' && oldContent !== '') throw new Error('INVALID_PATCH_PROPOSAL');
     return this.transaction(() => {
       if (this.getTask(projectId, taskId)?.state !== 'running') throw new Error('TASK_NOT_RUNNING');
       const id = randomUUID(); const now = new Date().toISOString();
-      this.db.prepare('INSERT INTO patch_proposals(id,project_id,task_id,path,original_sha256,updated_sha256,old_content,new_content,state,backup_path,created_at,expires_at,instruction_fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(id, projectId, taskId, path, originalSha256, updatedSha256, oldContent, newContent, 'pending', null, now, expiresAt, instructionFingerprint ?? null);
+      this.db.prepare('INSERT INTO patch_proposals(id,project_id,task_id,path,original_sha256,updated_sha256,old_content,new_content,state,backup_path,created_at,expires_at,instruction_fingerprint,operation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(id, projectId, taskId, path, originalSha256, updatedSha256, oldContent, newContent, 'pending', null, now, expiresAt, instructionFingerprint ?? null, operation);
       this.event(projectId, 'patch.proposed', { id, taskId, path, originalSha256, updatedSha256, expiresAt });
       return { id, originalSha256, updatedSha256 };
     });
@@ -7572,16 +7578,23 @@ export class Store {
       .get(projectId, proposalId)?.fingerprint as string | null | undefined) ?? null;
   }
 
-  getPatchProposal(projectId: string, proposalId: string): { id: string; projectId: string; taskId: string; path: string; originalSha256: string; updatedSha256: string; oldContent: string; newContent: string; state: string; backupPath: string | null; expiresAt: string } | undefined {
-    return this.db.prepare('SELECT id,project_id AS projectId,task_id AS taskId,path,original_sha256 AS originalSha256,updated_sha256 AS updatedSha256,old_content AS oldContent,new_content AS newContent,state,backup_path AS backupPath,expires_at AS expiresAt FROM patch_proposals WHERE project_id=? AND id=?')
+  getPatchProposal(projectId: string, proposalId: string): { id: string; projectId: string; taskId: string; path: string; operation: 'replace' | 'create'; createdIdentity: string | null; originalSha256: string; updatedSha256: string; oldContent: string; newContent: string; state: string; backupPath: string | null; expiresAt: string } | undefined {
+    return this.db.prepare('SELECT id,project_id AS projectId,task_id AS taskId,path,operation,created_identity AS createdIdentity,original_sha256 AS originalSha256,updated_sha256 AS updatedSha256,old_content AS oldContent,new_content AS newContent,state,backup_path AS backupPath,expires_at AS expiresAt FROM patch_proposals WHERE project_id=? AND id=?')
       .get(projectId, proposalId) as ReturnType<Store['getPatchProposal']>;
   }
 
-  workspacePatchCheckpoints(projectId: string, taskId: string): Array<{ id: string; path: string; originalSha256: string; updatedSha256: string; createdAt: string }> {
+  recordCreatedFileIdentity(projectId: string, proposalId: string, identity: string): void {
+    if (!/^\d{1,10}:\d{1,20}$/u.test(identity)) throw new Error('INVALID_CREATED_FILE_IDENTITY');
+    const changed = this.db.prepare("UPDATE patch_proposals SET created_identity=? WHERE project_id=? AND id=? AND operation='create' AND state='applying' AND created_identity IS NULL")
+      .run(identity, projectId, proposalId);
+    if (changed.changes !== 1) throw new Error('PATCH_PROPOSAL_STATE_CONFLICT');
+  }
+
+  workspacePatchCheckpoints(projectId: string, taskId: string): Array<{ id: string; path: string; operation: 'replace' | 'create'; originalSha256: string; updatedSha256: string; createdAt: string }> {
     if (!this.getTask(projectId, taskId)) throw new Error('TASK_NOT_FOUND');
-    return this.db.prepare(`SELECT id,path,original_sha256 AS originalSha256,updated_sha256 AS updatedSha256,created_at AS createdAt
+    return this.db.prepare(`SELECT id,path,operation,original_sha256 AS originalSha256,updated_sha256 AS updatedSha256,created_at AS createdAt
       FROM patch_proposals WHERE project_id=? AND task_id=? AND state='applied' ORDER BY created_at DESC LIMIT 30`)
-      .all(projectId, taskId) as Array<{ id: string; path: string; originalSha256: string; updatedSha256: string; createdAt: string }>;
+      .all(projectId, taskId) as Array<{ id: string; path: string; operation: 'replace' | 'create'; originalSha256: string; updatedSha256: string; createdAt: string }>;
   }
 
   setPatchProposalState(projectId: string, proposalId: string, from: string, to: string): void {

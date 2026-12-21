@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readdir, realpath } from 'node:fs/promises';
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { readWorkspaceFile, validateWorkspaceBrowserPath } from './workspace-browser.js';
@@ -14,6 +14,7 @@ const executeFile = promisify(execFile);
 /** Git can redirect a worktree through a gitfile, commondir or object alternates.
  * Read-only inspection is restricted to an ordinary, directly owned .git tree. */
 export async function assertDirectGitMetadata(identity: WorkspaceDirectoryIdentity, signal: AbortSignal): Promise<void> {
+  await assertWorkspaceDirectoryIdentity(identity);
   const dir = join(identity.path, '.git');
   const inspect = async (path: string, directory: boolean, optional = false) => {
     const entry = await lstat(path, { bigint: true }).catch(error => {
@@ -24,9 +25,11 @@ export async function assertDirectGitMetadata(identity: WorkspaceDirectoryIdenti
     if (entry.isSymbolicLink() || (directory ? !entry.isDirectory() : !entry.isFile() || entry.nlink !== 1n)) {
       throw new Error('WORKSPACE_GIT_UNAVAILABLE');
     }
+    // Windows may retain an 8.3 spelling in one path and expand it in another.
+    // Compare the underlying object after rejecting redirects with lstat.
     const canonical = await realpath(path).catch(() => '');
-    const same = process.platform === 'win32' ? canonical.toLowerCase() === path.toLowerCase() : canonical === path;
-    if (!same) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
+    const resolved = canonical ? await stat(canonical, { bigint: true }).catch(() => undefined) : undefined;
+    if (!resolved || resolved.dev !== entry.dev || resolved.ino !== entry.ino) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
     return true;
   };
   await inspect(dir, true);
@@ -86,7 +89,8 @@ export async function readWorkspaceGitDiff(identity: WorkspaceDirectoryIdentity,
   }
   const rootOutput = await git(['rev-parse', '--show-toplevel']);
   const gitRoot = await realpath(resolve(rootOutput.toString('utf8').trim())).catch(() => '');
-  const sameRoot = process.platform === 'win32' ? gitRoot.toLowerCase() === identity.path.toLowerCase() : gitRoot === identity.path;
+  const rootStat = gitRoot ? await stat(gitRoot, { bigint: true }).catch(() => undefined) : undefined;
+  const sameRoot = rootStat?.isDirectory() && rootStat.dev.toString() === identity.device && rootStat.ino.toString() === identity.inode;
   if (!sameRoot) throw new Error('WORKSPACE_GIT_UNAVAILABLE');
   const head = (await git(['rev-parse', '--verify', 'HEAD'])).toString('utf8').trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head)) throw new Error('WORKSPACE_GIT_UNAVAILABLE');

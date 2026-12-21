@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -43,7 +43,7 @@ test('candidate reports cannot be placed in the package through a directory alia
     await mkdir(packageDir); await mkdir(join(packageDir, 'nested'));
     await assert.rejects(assertExternalReport(packageDir, join(packageDir, 'report.json')), /REPORT_INSIDE_PACKAGE/u);
     await assert.rejects(assertExternalReport(packageDir, join(packageDir, 'nested', 'report.json')), /REPORT_INSIDE_PACKAGE/u);
-    assert.equal(await assertExternalReport(packageDir, join(temp, 'report.json')), join(temp, 'report.json'));
+    assert.equal(await assertExternalReport(packageDir, join(temp, 'report.json')), join(await realpath(temp), 'report.json'));
     const alias = join(temp, 'alias');
     try { await symlink(packageDir, alias, 'junction'); }
     catch (error) {
