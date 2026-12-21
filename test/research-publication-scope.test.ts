@@ -24,6 +24,15 @@ test('body metadata cannot assign or contradict the page publication date', () =
     { date: '2025-05-10T00:00:00.000Z', basis: 'article-jsonld' });
 });
 
+test('embedded raw-text elements cannot impersonate publication metadata or article JSON-LD', () => {
+  for (const tag of ['xmp', 'iframe', 'noembed', 'noframes']) {
+    const html = `<${tag}>${meta}${article(url, '2025-01-01')}</${tag}>`;
+    assert.equal(publicationEvidence(html, now, url), null, tag);
+    assert.deepEqual(publicationEvidence(`<head>${meta}</head>${html}`, now, url),
+      { date: '2025-05-10T00:00:00.000Z', basis: 'publisher-meta' });
+  }
+});
+
 test('publication declarations inside comments, raw text and attributes are ignored', () => {
   for (const html of [`<!-- ${meta} -->`, `<script>const example = '${meta}';</script>`,
     `<style>${meta}</style>`, `<template>${meta}</template>`, `<textarea>${meta}</textarea>`,

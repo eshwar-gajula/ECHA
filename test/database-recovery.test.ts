@@ -9,6 +9,40 @@ import { recoverDatabase } from '../src/database-recovery.js';
 import { Store } from '../src/storage.js';
 import { createApi } from '../src/api.js';
 import { DATABASE_SCHEMA_VERSION } from '../src/schema-version.js';
+import { ChatStreamJournal } from '../src/chat-stream-journal.js';
+
+test('recovery rejects missing or weakened recent privacy and artifact schemas', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'echa-recovery-recent-schema-'));
+  const path = join(dir, 'source.db'), source = new Store(path);
+  const journal = new ChatStreamJournal(source.db);
+  try {
+    assert.ok((await recoverDatabase(path, join(dir, 'valid'))).endsWith('echa.db'));
+    const index = source.db.prepare("SELECT sql FROM sqlite_schema WHERE type='index' AND name='agent_assignments_activity_order'").get() as { sql: string };
+    source.db.exec('DROP INDEX agent_assignments_activity_order');
+    await assert.rejects(recoverDatabase(path, join(dir, 'index')), /UNSUPPORTED_ECHA_DATABASE/u);
+    source.db.exec(index.sql);
+    assert.ok((await recoverDatabase(path, join(dir, 'restored-index'))).endsWith('echa.db'));
+    source.db.exec('DROP TABLE forgotten_memory_families');
+    await assert.rejects(recoverDatabase(path, join(dir, 'forgetting')), /UNSUPPORTED_ECHA_DATABASE/u);
+    source.db.exec(`CREATE TABLE forgotten_memory_families(project_id TEXT NOT NULL,family_digest TEXT NOT NULL,
+      through_sequence INTEGER NOT NULL,PRIMARY KEY(project_id,family_digest))`);
+    await assert.rejects(recoverDatabase(path, join(dir, 'weakened')), /UNSUPPORTED_ECHA_DATABASE/u);
+    assert.ok(!(await readdir(dir)).some(name => ['index', 'forgetting', 'weakened'].includes(name)));
+  } finally { journal.dispose(); source.close(); }
+});
+
+test('recovery rejects journal frames without their cascading ownership relationship', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'echa-recovery-journal-schema-'));
+  const path = join(dir, 'source.db'), source = new Store(path);
+  const journal = new ChatStreamJournal(source.db);
+  try {
+    source.db.exec(`DROP TABLE chat_stream_frames;
+      CREATE TABLE chat_stream_frames(scope TEXT NOT NULL,id TEXT NOT NULL,sequence INTEGER NOT NULL,frame TEXT NOT NULL,
+        PRIMARY KEY(scope,id,sequence))`);
+    await assert.rejects(recoverDatabase(path, join(dir, 'invalid')), /UNSUPPORTED_ECHA_DATABASE/u);
+    assert.ok(!(await readdir(dir)).includes('invalid'));
+  } finally { journal.dispose(); source.close(); }
+});
 
 test('historical backups require tables already introduced at their declared version', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'echa-recovery-versioned-'));

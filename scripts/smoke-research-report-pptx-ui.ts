@@ -33,8 +33,8 @@ try {
   const reports = new DurableResearchReports(store), draft = await reports.create(project.id, 'Transit report', entries);
   await reports.update(project.id, draft.id, 1, 'Transit report', [{ ...entries[0]!, review: { key: draft.report.entries[0]!.reviewKey, decision: 'accept' } }]);
   const final = await reports.finalize(project.id, draft.id, 2);
-  const token = randomBytes(32).toString('hex');
-  app = createApi(store, token, new ModelRegistry([]), resolve(process.env.ECHA_RESEARCH_WEB_DIR ?? 'web/dist'));
+  const credential = randomBytes(32).toString('hex');
+  app = createApi(store, credential, new ModelRegistry([]), resolve(process.env.ECHA_RESEARCH_WEB_DIR ?? 'web/dist'));
   const api = app;
   server = serve({ hostname: '127.0.0.1', port: 0, fetch: request => api.fetch(request) });
   const local = server;
@@ -42,7 +42,12 @@ try {
   const address = local.address(); assert.ok(address && typeof address !== 'string');
   const origin = `http://127.0.0.1:${address.port}`;
   browser = await launchIsolatedBrowser(executable);
-  page = await createPage(browser.client, origin);
+  page = await createPage(browser.client, origin, undefined, request => {
+    if (request.method !== 'DELETE' || request.url !== `${origin}/v1/projects/${project.id}/research/reports/${final.id}` ||
+        request.contentType !== 'application/json' || typeof request.postData !== 'string') return false;
+    try { return JSON.stringify(JSON.parse(request.postData)) === JSON.stringify({ expectedRevision: final.revision }); }
+    catch { return false; }
+  });
   const client = browser.client, session = page.sessionId;
   const read = <T>(expression: string) => evaluate<T>(client, session, expression);
   async function until(predicate: () => Promise<boolean> | boolean, label: string) {
@@ -63,7 +68,7 @@ try {
   stage = 'unlock';
   await until(() => read<boolean>("!!document.querySelector('#api-token')"), 'unlock');
   await read("document.querySelector('#api-token').focus()");
-  await client.send('Input.insertText', { text: token }, session);
+  await client.send('Input.insertText', { text: credential }, session);
   await click('.unlock-card button');
   await until(() => read<boolean>("!!document.querySelector('#project-context-select')"), 'project selector');
   await read(`(() => { const x = document.querySelector('#project-context-select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(x,${JSON.stringify(project.id)}); x.dispatchEvent(new Event('change',{bubbles:true})); })()`);
@@ -78,7 +83,26 @@ try {
   const text = parsed.chunks.map(chunk => chunk.text).join('\n');
   assert.match(text, /The station opened in 2024/u); assert.match(text, /example\.org\/transit/u);
   assert.match(text, new RegExp(final.receiptSha256!, 'u'));
-  console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, realPptx: true, receiptVerified: true, sourcePreserved: true }));
+  stage = 'local-only management';
+  const currentPolicy = store.getProjectPrivacyPolicy(project.id)!;
+  store.setProjectPrivacyPolicy(project.id, currentPolicy.revision, 'local-only');
+  // Reload to refresh the policy query without relying on a stale cache.
+  await client.send('Page.reload', {}, session);
+  await until(() => read<boolean>("!!document.querySelector('#api-token')"), 'unlock after policy change');
+  await read("document.querySelector('#api-token').focus()");
+  await client.send('Input.insertText', { text: credential }, session);
+  await click('.unlock-card button');
+  await until(() => read<boolean>("!!document.querySelector('#workspace-projects')"), 'navigation after policy change');
+  await read(`(() => { const x=document.querySelector('#project-context-select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(x,${JSON.stringify(project.id)}); x.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await click('#workspace-projects');
+  await button('Refresh saved reports'); await button('Delete Transit report');
+  await until(() => read<boolean>("!!document.querySelector('[aria-label=\"Confirm report deletion\"]')"), 'delete confirmation');
+  await button('Cancel deletion');
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM research_reports WHERE project_id=? AND id=?').get(project.id, final.id)?.n, 1);
+  await button('Delete Transit report'); await button('Confirm report deletion');
+  await until(() => read<boolean>("document.body.textContent.includes('Saved report and its receipt deleted.')"), 'local deletion');
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM research_reports WHERE project_id=? AND id=?').get(project.id, final.id)?.n, 0);
+  console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, realPptx: true, receiptVerified: true, sourcePreserved: true, localOnlyDeletion: true }));
 } catch (error) { failure = new Error(`Research PPTX UI smoke failed at ${stage}`, { cause: error }); }
 finally {
   const errors: unknown[] = [];

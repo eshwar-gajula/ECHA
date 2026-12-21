@@ -21,6 +21,15 @@ test('modified, future, invalid and conflicting dates remain unknown', () => {
   assert.equal(publicationEvidence('x'.repeat(512_001), now), null);
 });
 
+test('publication timestamps do not normalize invalid clock values or offsets', () => {
+  for (const date of ['2025-05-10T24:00:00Z', '2025-05-10T12:60:00Z', '2025-05-10T12:00:60Z',
+    '2025-05-10T12:00:00+14:30', '2025-05-10T12:00:00+25:00']) {
+    assert.equal(publicationEvidence(`<meta name="pubdate" content="${date}">`, now), null, date);
+  }
+  assert.deepEqual(publicationEvidence('<meta name="pubdate" content="2025-05-10T12:30:00+05:30">', now),
+    { date: '2025-05-10T07:00:00.000Z', basis: 'publisher-meta' });
+});
+
 test('corroboration requires exact substantial sentences on distinct hosts and preserves version binding', () => {
   const excerpt = 'The city opened three new bicycle routes during the summer transport programme.';
   const passages = [

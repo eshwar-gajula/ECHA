@@ -5,6 +5,13 @@ export type PublicationEvidence = { date: string; basis: 'publisher-meta' | 'art
 
 function dateValue(value: unknown, now: number): string | null {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d))?$/u.test(value)) return null;
+  // Date.parse accepts 24:00 as the following day. Reject normalized clock
+  // values and offsets outside the ISO 8601 range before parsing.
+  if (value.length > 10) {
+    const clock = /^T(\d\d):(\d\d)(?::(\d\d)(?:\.\d{1,3})?)?(?:Z|([+-])(\d\d):(\d\d))$/u.exec(value.slice(10));
+    if (!clock || Number(clock[1]) > 23 || Number(clock[2]) > 59 || Number(clock[3] ?? 0) > 59 ||
+        Number(clock[5] ?? 0) > 14 || Number(clock[6] ?? 0) > 59 || (Number(clock[5]) === 14 && Number(clock[6]) !== 0)) return null;
+  }
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed) || parsed > now || parsed < Date.UTC(1990, 0, 1)) return null;
   // Date.parse normalizes invalid calendar dates, such as February 31.
@@ -28,7 +35,7 @@ export function publicationEvidence(html: string, now = Date.now(), sourceUrl?: 
   const found: PublicationEvidence[] = [];
   // Consume comments and raw-text elements as whole tokens. A string inside a
   // script, comment or template must never masquerade as publisher metadata.
-  const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|noscript|template|textarea|title)\b([^>]{0,2048})>([\s\S]*?)(?:<\/\1\s*>|$)|<\/?[a-z][\w:-]*(?:[^<>"']|"[^"]*"|'[^']*'){0,2048}>|<![^>]{0,2048}>/giu;
+  const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|noscript|template|textarea|title|xmp|iframe|noembed|noframes)\b([^>]{0,2048})>([\s\S]*?)(?:<\/\1\s*>|$)|<\/?[a-z][\w:-]*(?:[^<>"']|"[^"]*"|'[^']*'){0,2048}>|<![^>]{0,2048}>/giu;
   let inHead = true, cursor = 0;
   for (const match of html.matchAll(tags)) {
     // Metadata in article cards or other body content can describe a different

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type createApi, type RemoteResearchSource, type ResearchSearchPlan, type ResearchSearchResult } from '../api';
 import { Button } from './button';
 import { ResearchComparisonPanel } from './research-comparison';
+import { ResearchReportManagement } from './research-report-management';
 import { ResearchMultipleSearch } from './research-multiple-search';
 import { ResearchSourceRecheck } from './research-source-recheck';
 import { filterResearchSources, ResearchSourceSearch } from './research-source-search';
@@ -290,5 +291,6 @@ export function RemoteResearchSources({ client, projectId, focusRequested = fals
           : <Button type="button" variant="outline" size="sm" disabled={busy} data-remove-source-id={source.sourceId} aria-label={`Remove source: ${source.title || source.url}`} onClick={() => openRemoval(source.sourceId)}>Remove source</Button>}
       </li>)}</ul>}
     {allowed && sources.data && <ResearchComparisonPanel client={client} projectId={projectId} sources={sources.data.sources} />}
+    {!privacy.isLoading && !privacy.isError && !allowed && <ResearchReportManagement key={projectId} client={client} projectId={projectId} />}
   </section>;
 }

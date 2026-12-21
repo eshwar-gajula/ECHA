@@ -110,8 +110,13 @@ export class RemoteResearchStore {
   delete(projectId: string, sourceId: string): boolean {
     if (!this.store.getProject(projectId)) throw new Error('PROJECT_NOT_FOUND');
     if (!isRemoteResearchId(sourceId)) return false;
-    return Number(this.store.db.prepare('DELETE FROM remote_research_sources WHERE project_id=? AND id=?')
+    const deleted = Number(this.store.db.prepare('DELETE FROM remote_research_sources WHERE project_id=? AND id=?')
       .run(projectId, Number(sourceId)).changes) > 0;
+    if (deleted) {
+      // Best effort only. Active readers and existing backups can retain old pages.
+      try { this.store.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get(); } catch { /* Deletion has committed. */ }
+    }
+    return deleted;
   }
   /** Local-only search over already ingested, hash-verified source versions. */
   search(projectId: string, query: string, limit = 4): KnowledgeSearchResult[] {

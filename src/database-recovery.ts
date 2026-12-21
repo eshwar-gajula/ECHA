@@ -31,7 +31,14 @@ const versionedColumns: ReadonlyArray<readonly [number, Record<string, readonly 
   [75, { remote_cancellation_receipts: ['project_id', 'job_id', 'state', 'cancelled_at'] }],
   [85, { remote_claim_receipts: ['project_id', 'worker_id', 'nonce', 'job_id', 'expires_at'] }],
   [86, { remote_workers: ['work_type'], remote_jobs: ['work_type'] }],
-  [88, { project_image_assets: ['id', 'project_id', 'title', 'width', 'height', 'bytes', 'sha256', 'request_hash', 'idempotency_key', 'created_at'] }]
+  [50, {
+    project_artifact_versions: ['project_id', 'artifact_id', 'version', 'base_version', 'base_sha256', 'byte_length', 'sha256', 'content', 'idempotency_key', 'created_at']
+  }],
+  [58, { artifact_verifications: ['id', 'project_id', 'artifact_id', 'version', 'receipt', 'checked_at'] }],
+  [88, { project_image_assets: ['id', 'project_id', 'title', 'width', 'height', 'bytes', 'sha256', 'request_hash', 'idempotency_key', 'created_at'] }],
+  [89, { patch_proposals: ['operation', 'created_identity'] }],
+  [90, { personal_agent_memory: ['id', 'project_id', 'agent_id', 'content', 'cloud_allowed', 'created_at'] }],
+  [92, { forgotten_memory_families: ['project_id', 'family_digest', 'through_sequence'], memory_capture_jobs: ['source_sequence'] }]
 ];
 
 // SQLite integrity_check does not validate application triggers. Bind the
@@ -100,10 +107,24 @@ function validateSnapshot(path: string): void {
       if (!table?.sql || createHash('sha256').update(String(table.sql)).digest('hex') !==
           'f7024defe0167a30457e03646d214818cc27edc05c76f237c862f140deb02d28') throw new Error('UNSUPPORTED_ECHA_DATABASE');
     }
-    if (version >= 88) {
-      const table = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='project_image_assets'").get();
-      if (!table?.sql || createHash('sha256').update(String(table.sql)).digest('hex') !==
-          'f8636a411e7891c3760f112afa87b0005a865febf49d8d69803f071e87bb424f') throw new Error('UNSUPPORTED_ECHA_DATABASE');
+    // Bind newly introduced privacy and artifact tables to their shipped constraints
+    // as well as their column names. Historical versions may use older definitions.
+    const protectedTables: ReadonlyArray<readonly [number, string, string]> = [
+      [58, 'artifact_verifications', 'ccabf1642efeda89b0378b3c5fcc424b5ee4f8b73402e585416938a6919e0ae2'],
+      [87, 'project_artifacts', '10ec9331f24fac47b075026b17968a645087fbc3aab4281e65faedefcbf9a167'],
+      [88, 'project_image_assets', 'f8636a411e7891c3760f112afa87b0005a865febf49d8d69803f071e87bb424f'],
+      [90, 'personal_agent_memory', 'a622e2aa52212c0ec36d4fac6ea28f0161c977c5567f0355399a94833853eae3'],
+      [92, 'forgotten_memory_families', '1f8af32571432d21ee7d5ea361ee1d035665bbfdfdbcd8870a2e1cffbd4ee0b4']
+    ];
+    for (const [introduced, name, digest] of protectedTables) {
+      if (version < introduced) continue;
+      const table = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(name);
+      if (!table?.sql || createHash('sha256').update(String(table.sql)).digest('hex') !== digest) throw new Error('UNSUPPORTED_ECHA_DATABASE');
+    }
+    if (version >= 91) {
+      const index = db.prepare("SELECT tbl_name,sql FROM sqlite_schema WHERE type='index' AND name='agent_assignments_activity_order'").get();
+      if (index?.tbl_name !== 'agent_assignments' || !index.sql || createHash('sha256').update(String(index.sql)).digest('hex') !==
+          '1d928e3f0ffe0991978c4db2190fcc4129069fa69a31d654724a0fd554dc10dd') throw new Error('UNSUPPORTED_ECHA_DATABASE');
     }
     const triggers = new Map((db.prepare("SELECT name,tbl_name,sql FROM sqlite_schema WHERE type='trigger'").all() as Array<{
       name: string; tbl_name: string; sql: string | null;
@@ -135,6 +156,12 @@ function validateSnapshot(path: string): void {
             (!runColumns.has('owner_id') || !runColumns.has('owner_lease_until') || !triggers.has('chat_stream_conversation_readonly'))) {
           throw new Error('UNSUPPORTED_ECHA_DATABASE');
         }
+        const frameKeys = db.prepare('PRAGMA foreign_key_list(chat_stream_frames)').all() as Array<{
+          id: number; seq: number; table: string; from: string; to: string; on_delete: string;
+        }>;
+        if (frameKeys.length !== 2 || frameKeys[0]!.id !== frameKeys[1]!.id ||
+            !['scope', 'id'].every(column => frameKeys.some(key => key.table === 'chat_stream_runs' && key.from === column &&
+              key.to === column && key.on_delete === 'CASCADE'))) throw new Error('UNSUPPORTED_ECHA_DATABASE');
       }
     }
     for (const [name, trigger] of triggers) {

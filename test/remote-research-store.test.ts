@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,6 +14,19 @@ function source(text = 'Latency is 24 milliseconds.\nReliability is 99 percent.'
     sha256: createHash('sha256').update(text).digest('hex'), fetchedAt: '2024-01-02T00:00:00.000Z',
     publishedAt: null, modifiedAt: null };
 }
+
+test('deleting a saved remote source checkpoints its WAL when no reader is active', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'echa-research-delete-')), path = join(directory, 'store.db');
+  const store = new Store(path);
+  try {
+    const project = store.createProject('Deletion'), remote = new RemoteResearchStore(store);
+    const saved = remote.save(project.id, source(), 0);
+    assert.ok(existsSync(path + '-wal') && statSync(path + '-wal').size > 0);
+    assert.equal(remote.delete(project.id, saved.sourceId), true);
+    assert.equal(statSync(path + '-wal').size, 0);
+    assert.equal(remote.readReportSource(project.id, saved.sourceId), undefined);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test('remote versions persist, remain project scoped and provide hash-bound citation previews', () => {
   const dir = mkdtempSync(join(tmpdir(), 'echa-remote-research-'));
