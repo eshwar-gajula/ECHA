@@ -1,0 +1,9 @@
+.voice-task-review { display: grid; gap: .65rem; padding: .85rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--card); color: var(--foreground); }
+.voice-task-review h3, .voice-task-review p { margin: 0; }
+.voice-task-review h3 { font-size: 1rem; font-weight: 700; }
+.voice-task-review p, .voice-task-review label { font-size: .875rem; line-height: 1.5; }
+.voice-task-review form { display: grid; gap: .5rem; }
+.voice-task-review textarea { width: 100%; min-height: 5rem; resize: vertical; border: 1px solid var(--border); border-radius: .5rem; padding: .6rem; background: var(--background); color: var(--foreground); }
+.voice-task-review-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.voice-task-review :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.voice-task-review [role=alert] { font-weight: 600; }

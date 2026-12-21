@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-19T11:11:18.059Z",
+  "scope": "One live run per model, four synthetic cases and two synthetic retrieval queries. Environment identifies CPU model hash, RAM and OS, without GPU or load measurements. Cold-start latency can vary.",
+  "baseline": {
+    "schemaVersion": 1,
+    "datasetVersion": "1.0.0",
+    "datasetSha256": "98c5d7959858a886e17856f3b25829b0dfdbb1fbfcd7f20dca8cb4c4470ffe13",
+    "evidence": "live-local-ollama",
+    "accuracy": 1,
+    "results": [
+      {
+        "id": "literal",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 3637.4833000000003
+      },
+      {
+        "id": "arithmetic",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 182.9339999999993
+      },
+      {
+        "id": "structured",
+        "kind": "structured",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 236.3716999999997
+      },
+      {
+        "id": "tool-arguments",
+        "kind": "tool",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 261.34310000000005
+      }
+    ],
+    "retrieval": [
+      {
+        "id": "single-fact",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      },
+      {
+        "id": "multiple-facets",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      }
+    ],
+    "retrievalEvidence": "synthetic-local-index",
+    "runIdentity": {
+      "version": 1,
+      "model": "qwen2.5:1.5b",
+      "modelWeightsSha256": "183715c435899236895da3869489cc30ac241476b4971a20285b1a462818a5b4",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "osRelease": "10.0.26300",
+        "node": "v24.21.0",
+        "cpuModelSha256": "7aafa64d7385bd95af4d00c64a773ea62ef890f4968a13b6ddbf2e75abafc051",
+        "logicalCpus": 12,
+        "memoryGiB": 16
+      },
+      "generation": {
+        "temperature": 0,
+        "seed": 42,
+        "maxTokens": 256
+      }
+    }
+  },
+  "candidate": {
+    "schemaVersion": 1,
+    "datasetVersion": "1.0.0",
+    "datasetSha256": "98c5d7959858a886e17856f3b25829b0dfdbb1fbfcd7f20dca8cb4c4470ffe13",
+    "evidence": "live-local-ollama",
+    "accuracy": 1,
+    "results": [
+      {
+        "id": "literal",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 6077.1548999999995
+      },
+      {
+        "id": "arithmetic",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 191.4411999999993
+      },
+      {
+        "id": "structured",
+        "kind": "structured",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 355.3131000000012
+      },
+      {
+        "id": "tool-arguments",
+        "kind": "tool",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 384.32460000000174
+      }
+    ],
+    "retrieval": [
+      {
+        "id": "single-fact",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      },
+      {
+        "id": "multiple-facets",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      }
+    ],
+    "retrievalEvidence": "synthetic-local-index",
+    "runIdentity": {
+      "version": 1,
+      "model": "qwen2.5:3b",
+      "modelWeightsSha256": "5ee4f07cdb9beadbbb293e85803c569b01bd37ed059d2715faa7bb405f31caa6",
+      "environment": {
+        "platform": "win32",
+        "arch": "x64",
+        "osRelease": "10.0.26300",
+        "node": "v24.21.0",
+        "cpuModelSha256": "7aafa64d7385bd95af4d00c64a773ea62ef890f4968a13b6ddbf2e75abafc051",
+        "logicalCpus": 12,
+        "memoryGiB": 16
+      },
+      "generation": {
+        "temperature": 0,
+        "seed": 42,
+        "maxTokens": 256
+      }
+    }
+  },
+  "comparison": {
+    "schemaVersion": 1,
+    "evidence": "live-local-ollama",
+    "datasetSha256": "98c5d7959858a886e17856f3b25829b0dfdbb1fbfcd7f20dca8cb4c4470ffe13",
+    "identity": {
+      "baselineModel": "qwen2.5:1.5b",
+      "candidateModel": "qwen2.5:3b",
+      "modelWeightsVerified": true,
+      "environmentMatched": true
+    },
+    "passed": false,
+    "results": [
+      {
+        "id": "literal",
+        "regressions": [
+          "latency"
+        ]
+      },
+      {
+        "id": "arithmetic",
+        "regressions": []
+      },
+      {
+        "id": "structured",
+        "regressions": []
+      },
+      {
+        "id": "tool-arguments",
+        "regressions": []
+      }
+    ],
+    "retrieval": [
+      {
+        "id": "single-fact",
+        "regressions": []
+      },
+      {
+        "id": "multiple-facets",
+        "regressions": []
+      }
+    ]
+  }
+}

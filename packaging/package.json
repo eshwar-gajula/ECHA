@@ -1,0 +1,8 @@
+{
+  "name": "echa-installed",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cli": "runtime/node.exe dist/cli.js"
+  }
+}

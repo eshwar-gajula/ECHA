@@ -1,0 +1,16 @@
+.project-image-library, .project-image-save { display: grid; gap: .75rem; margin-block: 1rem; }
+.project-image-library ul { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; list-style: none; }
+.project-image-library img { display: block; max-width: min(100%, 32rem); max-height: 24rem; object-fit: contain; margin-block: .75rem; }
+.project-image-save label { display: grid; gap: .25rem; }
+.project-image-save input { border: 1px solid var(--border, #888); border-radius: .4rem; padding: .5rem; background: transparent; }
+.project-image-analysis { display: grid; gap: .75rem; margin-block: 1rem; padding: 1rem; border: 1px solid var(--border, #888); border-radius: .6rem; }
+.project-image-analysis form, .project-image-analysis fieldset, .project-image-analysis label:not(:has(input[type=checkbox])) { display: grid; gap: .5rem; min-width: 0; }
+.project-image-analysis fieldset { padding: .75rem; border: 1px solid var(--border, #888); border-radius: .4rem; }
+.project-image-analysis select, .project-image-analysis textarea { width: 100%; min-width: 0; padding: .5rem; border: 1px solid var(--border, #888); border-radius: .4rem; background: transparent; color: inherit; }
+.project-image-analysis label:has(input[type=checkbox]) { display: flex; align-items: start; gap: .5rem; }
+.project-image-analysis [role=status] { overflow-wrap: anywhere; }
+.image-observation-memory form, .image-observation-memory fieldset, .image-observation-memory label:not(:has(input[type=checkbox])) { display: grid; gap: .5rem; min-width: 0; }
+.image-observation-memory form { gap: .75rem; margin-block: .75rem; }
+.image-observation-memory fieldset { border: 1px solid var(--border, #888); padding: .75rem; border-radius: .4rem; }
+.image-observation-memory textarea { width: 100%; min-height: 6rem; border: 1px solid var(--border, #888); padding: .5rem; border-radius: .4rem; }
+.image-observation-memory label:has(input[type=checkbox]) { display: flex; align-items: start; gap: .5rem; }

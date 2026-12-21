@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { serve } from '@hono/node-server';
+import { createApi } from '../src/api.js';
+import { createPage, evaluate, launchIsolatedBrowser } from '../src/cdp.js';
+import { discoverBrowserExecutable } from '../src/browser-task.js';
+import { ModelRegistry } from '../src/models.js';
+import { Store } from '../src/storage.js';
+
+const executable = discoverBrowserExecutable();
+assert.ok(executable, 'An installed Chrome or Edge browser is required');
+for (const key of Object.keys(process.env)) if (key.toLowerCase() === 'psmodulepath') delete process.env[key];
+const directory = await mkdtemp(join(tmpdir(), 'echa-audio-import-ui-'));
+let store: Store | undefined, app: ReturnType<typeof createApi> | undefined, server: ReturnType<typeof serve> | undefined;
+let browser: Awaited<ReturnType<typeof launchIsolatedBrowser>> | undefined, page: Awaited<ReturnType<typeof createPage>> | undefined;
+let failure: unknown;
+try {
+  const source = join(directory, 'synthetic.wav'), invalid = join(directory, 'invalid.wav');
+  const rate = 16_000, frames = rate, wav = Buffer.alloc(44 + frames * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(frames * 2, 40);
+  for (let i = 0; i < frames; i++) wav.writeInt16LE(Math.round(3000 * Math.sin(i * 2 * Math.PI * 440 / rate)), 44 + i * 2);
+  await writeFile(source, wav); await writeFile(invalid, 'not a valid WAV file'.padEnd(48, ' '));
+  store = new Store(join(directory, 'store.db'));
+  const project = store.createProject('Audio import fixture'), other = store.createProject('Other audio fixture');
+  store.createConversation(project.id, 'Audio import conversation');
+  const registry = new ModelRegistry([{ id: 'local-fixture', kind: 'local', baseUrl: 'http://127.0.0.1:1/v1' }],
+    (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/models')) return Response.json({ data: [{ id: 'catalog-only', capabilities: ['chat'] }] });
+      if (url.endsWith('/api/tags')) return Response.json({ models: [] });
+      throw new Error('Provider inference disabled');
+    }) as typeof fetch);
+  const token = randomBytes(32).toString('hex');
+  app = createApi(store, token, registry, resolve('web/dist'));
+  const api = app, mutations: string[] = [];
+  server = serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
+    if (request.method !== 'GET') { mutations.push(new URL(request.url).pathname); return new Response(null, { status: 403 }); }
+    return api.fetch(request);
+  } });
+  const local = server;
+  if (!local.address()) await new Promise<void>((ok, fail) => { local.once('listening', ok); local.once('error', fail); });
+  const address = local.address(); assert.ok(address && typeof address !== 'string');
+  const origin = 'http://127.0.0.1:' + address.port;
+  browser = await launchIsolatedBrowser(executable);
+  page = await createPage(browser.client, origin + '/');
+  const client = browser.client, session = page.sessionId;
+  await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, session);
+  const read = <T>(expression: string) => evaluate<T>(client, session, expression);
+  async function until(expression: string, label: string) {
+    for (let i = 0; i < 300; i++) { if (await read<boolean>('Boolean(' + expression + ')')) return; await delay(100); }
+    throw new Error('Timed out waiting for ' + label);
+  }
+  async function click(selector: string) {
+    assert.equal(await read<boolean>('(() => {const e=document.querySelector(' + JSON.stringify(selector) + ');if(!e || e.disabled)return false;e.click();return true;})()'), true);
+  }
+  async function button(label: string) {
+    assert.equal(await read<boolean>('(() => {const e=[...document.querySelectorAll(".audio-transcription-import button")].find(b=>b.textContent=== ' + JSON.stringify(label) + ');if(!e || e.disabled)return false;e.click();return true;})()'), true);
+  }
+  async function selectProject(id: string) {
+    await read('(() => {const e=document.querySelector("#project-context-select");Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(e,' + JSON.stringify(id) + ');e.dispatchEvent(new Event("change",{bubbles:true}));})()');
+    await until('document.querySelector("#project-context-select")?.value === ' + JSON.stringify(id), 'project selection');
+  }
+  async function setFile(path: string) {
+    const doc = await client.send('DOM.getDocument', {}, session);
+    const input = await client.send('DOM.querySelector', { nodeId: (doc.root as { nodeId: number }).nodeId, selector: '.audio-transcription-import input[type=file]' }, session);
+    assert.ok(input.nodeId);
+    await client.send('DOM.setFileInputFiles', { nodeId: input.nodeId, files: [path] }, session);
+  }
+  await until('document.querySelector("#api-token")', 'unlock');
+  await read('document.querySelector("#api-token").focus()'); await client.send('Input.insertText', { text: token }, session);
+  await click('.unlock-card button'); await until('document.querySelector("#workspace-chat")', 'navigation');
+  await selectProject(project.id); await click('#workspace-chat');
+  await until('document.querySelector(".audio-transcription-import")', 'audio import');
+  await read('document.querySelector(".audio-transcription-import").closest("details").open=true');
+  await read('(() => { const f=window.__audioFixture={calls:0,workers:[],hold:false};const Original=window.Worker;window.Worker=class extends EventTarget {constructor(url,options){super();if(options?.name!=="echa-local-whisper")return new Original(url,options);this.closed=false;f.workers.push(this);}postMessage(m){if(m.type!=="transcribe")return;f.calls++;f.sampleRate=m.sampleRate;f.sampleCount=m.samples.byteLength/4;if(!f.hold)queueMicrotask(()=>{if(!this.closed)this.onmessage?.({data:{type:"result",requestId:m.requestId,text:"Review the audio"}})});}terminate(){this.closed=true;}};})()');
+  await setFile(invalid); await click('.audio-transcription-import input[type=checkbox]'); await button('Transcribe locally');
+  await until('document.querySelector(".audio-transcription-import [role=alert]")', 'invalid WAV');
+  assert.equal(await read('window.__audioFixture.calls'), 0);
+  await button('Clear audio and transcript');
+  await setFile(source);
+  await until('document.querySelector(".audio-transcription-import")?.textContent.includes("synthetic.wav")', 'file selection');
+  assert.equal(await read('document.querySelector(".audio-transcription-import button").disabled'), true);
+  assert.equal(await read('window.__audioFixture.calls'), 0);
+  await click('.audio-transcription-import input[type=checkbox]'); await button('Transcribe locally');
+  await until('document.querySelector(".audio-import-review textarea")', 'review');
+  assert.equal(await read('window.__audioFixture.sampleRate'), 16_000);
+  assert.equal(await read('window.__audioFixture.sampleCount'), 16_000);
+  await read('document.querySelector(".audio-import-review textarea").focus()');
+  await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
+  await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', modifiers: 2, windowsVirtualKeyCode: 65 }, session);
+  await client.send('Input.insertText', { text: 'Reviewed audio text' }, session);
+  await button('Add transcript to draft');
+  await until('document.querySelector("#message-draft").value === "Reviewed audio text"', 'draft updated');
+  assert.deepEqual(mutations, []);
+  await read('window.__audioFixture.hold=true');
+  await setFile(source); await click('.audio-transcription-import input[type=checkbox]'); await button('Transcribe locally');
+  await until('window.__audioFixture.calls === 2', 'held transcription');
+  await button('Cancel transcription');
+  await until('document.querySelector(".audio-transcription-import [role=status]")?.textContent.includes("cancelled")', 'cancel');
+  assert.equal(await read('window.__audioFixture.workers.every(w=>w.closed)'), true);
+  await click('#workspace-home'); await until('document.querySelector("#project-context-select")', 'project selector');
+  await selectProject(other.id);
+  await click('#workspace-chat'); await until('document.querySelector(".audio-transcription-import")', 'new scope');
+  assert.equal(await read('document.querySelector(".audio-import-review") === null'), true);
+  assert.equal(await read('document.querySelector(".audio-transcription-import input[type=checkbox]").checked'), false);
+  assert.deepEqual(mutations, []);
+  console.log(JSON.stringify({ passed: true, browser: browser.browserProduct, productionAssets: true, syntheticPcm: true,
+    deterministicTranscription: true, invalidRejected: true, consent: true, editedDraft: true, cancelledWorker: true,
+    scopeCleanup: true, audioUploads: 0, limitation: 'Real speech recognition and physical microphones were not tested.' }));
+} catch (error) { failure = error; }
+finally {
+  const errors: unknown[] = [];
+  try { page?.close(); } catch (error) { errors.push(error); }
+  try { await browser?.close(); } catch (error) { errors.push(error); }
+  try { app?.dispose(); } catch (error) { errors.push(error); }
+  if (server) try {
+    if ('closeAllConnections' in server) server.closeAllConnections();
+    const s = server; await new Promise<void>((ok, fail) => s.close(error => error ? fail(error) : ok()));
+  } catch (error) { errors.push(error); }
+  try { store?.close(); } catch (error) { errors.push(error); }
+  try { await rm(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }); } catch (error) { errors.push(error); }
+  if (errors.length) {
+    if (failure) console.warn('Isolated cleanup reported ' + errors.length + ' error(s).');
+    else failure = new AggregateError(errors, 'Isolated cleanup failed');
+  }
+}
+if (failure) throw failure;

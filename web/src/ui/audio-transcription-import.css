@@ -1,0 +1,14 @@
+.audio-transcription-import, .audio-import-review { display: grid; gap: .6rem; min-width: 0; }
+.audio-transcription-import { padding: .8rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--card); color: var(--foreground); }
+.audio-transcription-import h3, .audio-transcription-import p { margin: 0; }
+.audio-transcription-import h3 { font-weight: 700; }
+.audio-transcription-import p, .audio-transcription-import label { font-size: .875rem; line-height: 1.5; }
+.audio-transcription-import fieldset { display: grid; gap: .5rem; min-width: 0; padding: .65rem; border: 1px solid var(--border); border-radius: .5rem; }
+.audio-transcription-import legend { padding: 0 .3rem; font-weight: 600; }
+.audio-transcription-import input[type=file] { width: 100%; min-width: 0; }
+.audio-transcription-import audio { width: 100%; max-width: 24rem; min-width: 0; }
+.audio-import-consent { display: flex; align-items: flex-start; gap: .5rem; }
+.audio-import-consent input { margin-top: .3rem; flex-shrink: 0; }
+.audio-import-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.audio-import-review textarea { width: 100%; min-height: 6rem; padding: .6rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--background); color: var(--foreground); }
+.audio-transcription-import :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

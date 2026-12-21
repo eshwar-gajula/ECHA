@@ -1,0 +1,109 @@
+.home-workspace { width: min(100%, 1200px); margin: 0 auto; padding: clamp(20px, 3vw, 36px); color: #26392c; }
+.home-hero { padding: clamp(18px, 2.3vw, 26px); border: 1px solid #e0e8dd; border-radius: 18px; background: #fff; box-shadow: 0 6px 22px #233e2907; }
+.home-eyebrow { margin: 0; color: #5f7061; font-size: 10px; font-weight: 800; letter-spacing: .15em; }
+.home-hero h1 { margin: 7px 0 4px; color: #183c2b; font-family: 'Space Grotesk', 'Segoe UI', sans-serif; font-size: clamp(30px, 3.5vw, 40px); letter-spacing: -.06em; line-height: 1.08; }
+.home-hero > p:not(.home-eyebrow) { margin: 0; color: #607464; font-size: 15px; line-height: 1.6; }
+.home-task-composer { display: grid; gap: 7px; margin-top: 15px; padding: 9px 10px 8px; border: 1px solid #dce7d8; border-radius: 12px; background: #fbfcfa; }
+.home-task-composer textarea { width: 100%; min-height: 52px; resize: vertical; border: 0; outline: 0; background: transparent; color: #2d4033; font: inherit; font-size: 13px; line-height: 1.5; }
+.home-task-composer textarea::placeholder { color: #94a095; }
+.home-composer-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 7px; border-top: 1px solid #edf1eb; }
+.home-muted { flex: 1 1 180px; color: #79877c; font-size: 11px; }
+.home-chat-action, .home-primary-action { min-height: 38px; border-radius: 9px; padding: 8px 13px; font-size: 11px; font-weight: 700; }
+.home-chat-action { border: 1px solid #d6e1d3; background: #fff; color: #3b5d43; }
+.home-primary-action { border: 1px solid #17432f; background: #17432f; color: #fff; }
+.home-primary-action:hover:not(:disabled) { background: #235c41; }
+.home-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.home-overview button { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 9px 14px; border: 1px solid #e0e8dd; border-radius: 11px; background: #fff; color: #718075; text-align: left; }
+.home-overview button:hover { border-color: #b6cdb5; background: #f9fcf7; }
+.home-overview strong { color: #1f5b39; font-family: 'Space Grotesk', 'Segoe UI', sans-serif; font-size: 25px; letter-spacing: -.04em; }
+.home-overview span { font-size: 11px; }
+.home-dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(290px, .8fr); align-items: start; gap: 14px; }
+.home-dashboard-main, .home-dashboard-side { display: grid; min-width: 0; gap: 14px; }
+.home-dashboard-side { position: sticky; top: 16px; }
+.home-card { min-width: 0; padding: 21px; border: 1px solid #e0e8dd; border-radius: 15px; background: #fff; box-shadow: 0 7px 24px #233e2908; }
+.home-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
+.home-card-heading h2 { margin: 4px 0 0; color: #284b34; font-size: 17px; letter-spacing: -.02em; }
+.home-card-heading { flex-wrap: wrap; }
+.home-live-status { flex: 0 1 auto; margin-left: auto; }
+.home-focus-card { min-height: 0; }
+.home-work-status { display: inline-flex; align-items: center; gap: 7px; color: #748276; font-size: 10px; white-space: nowrap; }
+.home-work-status i { width: 7px; height: 7px; border-radius: 50%; background: #a0aaa1; }
+.home-work-status.running { color: #39704b; }
+.home-work-status.running i { background: #3e9a5d; box-shadow: 0 0 0 3px #e8f4e7; }
+.home-background-card { grid-column: 1 / -1; padding: 18px 21px; }
+.home-daemon-status { display: inline-flex; align-items: center; gap: 7px; color: #68776a; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.home-daemon-status i { width: 7px; height: 7px; border-radius: 50%; background: #9aa49a; }
+.home-daemon-status.ready, .home-daemon-status.working { color: #39704b; }
+.home-daemon-status.ready i, .home-daemon-status.working i { background: #3e9a5d; box-shadow: 0 0 0 3px #e8f4e7; }
+.home-daemon-status.starting { color: #6c5d34; }
+.home-daemon-status.starting i { background: #c39b45; box-shadow: 0 0 0 3px #f8f1dd; }
+.home-daemon-status.attention { color: #805c19; }
+.home-daemon-status.attention i { background: #d4a33d; box-shadow: 0 0 0 3px #faf3e0; }
+.home-daemon-status.unavailable { color: #8a3f32; }
+.home-daemon-status.unavailable i { background: #b65240; box-shadow: 0 0 0 3px #fbece9; }
+.home-daemon-description { margin: 0; color: #53685a; font-size: 11px; line-height: 1.55; }
+.home-daemon-manage { margin: 11px 0 0 -5px; }
+.home-focus-summary { margin: -3px 0 8px; color: #7a887c; font-size: 10px; }
+.home-active-work-list, .home-review-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.home-active-work-list li { display: grid; gap: 8px; padding: 12px 1px; }
+.home-active-work-list li + li, .home-review-list li + li { border-top: 1px solid #edf1eb; }
+.home-active-work-top { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+.home-agent-name { min-width: 0; overflow: hidden; color: #66806b; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.home-active-work-list strong { color: #344b39; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.home-current-update { color: #53685a; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.home-active-work-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.home-active-work-bottom time, .home-review-list time { color: #819084; font-size: 10px; }
+.home-active-work-bottom button, .home-inline-action { width: fit-content; padding: 0; border: 0; background: transparent; color: #397453; font-size: 10px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.home-focus-empty { margin: 0; padding: 15px 1px; color: #748276; font-size: 12px; line-height: 1.6; }
+.home-focus-empty p { margin: 0 0 8px; }
+.home-inline-status { margin: 9px 0 0; color: #78867a; font-size: 10px; }
+.home-agent-error { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 10px 0 0; color: #8a3f32; font-size: 10px; }
+.home-review-count { display: inline-grid; place-items: center; min-width: 25px; height: 25px; border-radius: 50%; background: #f8f2e2; color: #785f29; font-size: 10px; font-weight: 800; }
+.home-review-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 13px 1px; }
+.home-review-list li > div { display: grid; gap: 6px; min-width: 0; }
+.home-review-list strong { color: #344b39; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.home-review-list li > div > span { color: #718174; font-size: 10px; line-height: 1.5; }
+.home-review-action { min-height: 32px; padding: 6px 11px; border: 1px solid #d8e4d5; border-radius: 8px; background: #f7faf5; color: #315f3f; font-size: 10px; font-weight: 700; }
+.home-review-action:hover { border-color: #b9d0b6; background: #eef6eb; }
+.home-link { border: 0; background: transparent; color: #397453; padding: 5px; font-size: 11px; font-weight: 700; }
+.home-event-list, .home-task-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.home-event-list li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 10px; padding: 12px 1px; }
+.home-event-list li + li, .home-task-list li + li { border-top: 1px solid #edf1eb; }
+.home-event-dot { width: 8px; height: 8px; margin: 4px 0 0 2px; border-radius: 50%; background: #65a276; box-shadow: 0 0 0 4px #edf6eb; }
+.home-event-list li div { display: grid; gap: 5px; }
+.home-event-list strong { color: #344b39; font-size: 12px; }
+.home-event-detail { color: #647668; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.home-event-link { justify-self: start; width: fit-content; padding: 0; border: 0; background: transparent; color: #397453; font-size: 10px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.home-event-list time, .home-task-list time { color: #819084; font-size: 10px; }
+.home-task-list button { display: grid; gap: 7px; width: 100%; padding: 12px 2px; border: 0; background: transparent; text-align: left; }
+.home-task-list button:hover strong { color: #17603a; text-decoration: underline; text-underline-offset: 3px; }
+.home-task-list strong { color: #344b39; font-size: 12px; line-height: 1.45; }
+.home-task-state { justify-self: start; padding: 4px 8px; border-radius: 999px; background: #eff4eb; color: #526d56; font-size: 9px; font-weight: 800; text-transform: capitalize; }
+.home-task-state.running, .home-task-state.recovering { background: #e9f3e9; color: #27613a; }
+.home-task-state.verifying, .home-task-state.waiting, .home-task-state.blocked { background: #fbf3df; color: #735b23; }
+.home-task-state.failed { background: #fdf0ed; color: #8a3f32; }
+.home-error { margin: 12px 0; color: #8a3228; }
+.home-loading, .home-empty { margin: 0; padding: 17px 2px; color: #748276; font-size: 12px; line-height: 1.6; }
+.home-workspace button:focus-visible, .home-workspace textarea:focus-visible { outline: 3px solid #79aa8d; outline-offset: 3px; }
+@media (max-width: 800px) { .home-dashboard-grid { grid-template-columns: 1fr; } .home-dashboard-side { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
+@media (max-width: 520px) { .home-workspace { padding: 16px 13px 25px; } .home-workspace button { min-height: 44px; } .home-hero { padding: 19px 15px; } .home-overview { gap: 6px; } .home-overview button { min-height: 56px; justify-content: center; flex-direction: column; gap: 2px; padding: 7px 4px; text-align: center; } .home-overview strong { font-size: 22px; } .home-overview span { font-size: 9px; } .home-dashboard-side { grid-template-columns: 1fr; } .home-composer-actions { align-items: stretch; } .home-chat-action, .home-primary-action { flex: 1 1 120px; } .home-event-link, .home-active-work-bottom button, .home-inline-action { display: inline-flex; align-items: center; } .home-card { padding: 17px 15px; } }
+
+.home-composer-label { color: #405b48; font-size: 12px; font-weight: 700; }
+.home-task-composer { padding: 14px; gap: 9px; }
+.home-task-composer:focus-within { border-color: #4e805e; box-shadow: 0 0 0 2px #cce4d0; }
+.home-task-composer textarea { font-size: 15px; min-height: 62px; }
+.home-task-composer textarea::placeholder { color: #65776a; }
+.home-composer-actions { padding-top: 10px; }
+.home-chat-action, .home-primary-action, .home-review-action, .home-link { font-size: 12px; }
+.home-card-heading h2 { font-size: 19px; }
+.home-event-list strong, .home-active-work-list strong, .home-task-list strong, .home-review-list strong { font-size: 14px; }
+.home-event-detail, .home-daemon-description, .home-focus-empty { font-size: 13px; }
+.home-completed-card { margin: 14px 0; }
+.home-task-state.completed { background: #e5f2e7; color: #265b35; }
+@media (max-width: 520px) {
+  .home-task-composer { padding: 11px; }
+  .home-task-composer textarea { font-size: 16px; }
+  .home-overview span { font-size: 11px; }
+}
+
+@media (max-width: 520px) { .home-workspace .home-review-action, .home-workspace .home-daemon-manage { min-height: 44px; } }

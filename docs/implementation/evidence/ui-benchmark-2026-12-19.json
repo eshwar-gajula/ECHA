@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-19T10:12:24.506Z",
+  "workload": {
+    "iterations": 10,
+    "warmup": 2,
+    "navigationBudgetMs": 5000,
+    "interactionBudgetMs": 250,
+    "conversationOpenBudgetMs": 1500,
+    "messages": 1000
+  },
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.21.0",
+    "browser": "Edge",
+    "browserVersion": "159.0.4402.55",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12450H",
+    "totalMemoryBytes": 16891633664
+  },
+  "navigationMs": 346.21,
+  "metrics": {
+    "home": {
+      "count": 10,
+      "minMs": 30.716,
+      "p50Ms": 31.811,
+      "p95Ms": 47.782,
+      "maxMs": 47.782
+    },
+    "activity": {
+      "count": 10,
+      "minMs": 30.834,
+      "p50Ms": 32.193,
+      "p95Ms": 48.397,
+      "maxMs": 48.397
+    },
+    "projects": {
+      "count": 10,
+      "minMs": 31.384,
+      "p50Ms": 47.145,
+      "p95Ms": 64.078,
+      "maxMs": 64.078
+    },
+    "tasks": {
+      "count": 10,
+      "minMs": 30.734,
+      "p50Ms": 31.415,
+      "p95Ms": 47.093,
+      "maxMs": 47.093
+    },
+    "conversation.open": {
+      "count": 10,
+      "minMs": 64.377,
+      "p50Ms": 83.693,
+      "p95Ms": 85.821,
+      "maxMs": 85.821
+    },
+    "conversation.scroll": {
+      "count": 10,
+      "minMs": 81.512,
+      "p50Ms": 81.918,
+      "p95Ms": 83.353,
+      "maxMs": 83.353
+    }
+  },
+  "checks": {
+    "navigation": {
+      "ms": 346.21,
+      "budgetMs": 5000,
+      "passed": true
+    },
+    "home": {
+      "ms": 47.782,
+      "budgetMs": 250,
+      "passed": true
+    },
+    "activity": {
+      "ms": 48.397,
+      "budgetMs": 250,
+      "passed": true
+    },
+    "projects": {
+      "ms": 64.078,
+      "budgetMs": 250,
+      "passed": true
+    },
+    "tasks": {
+      "ms": 47.093,
+      "budgetMs": 250,
+      "passed": true
+    },
+    "conversation.open": {
+      "ms": 85.821,
+      "budgetMs": 1500,
+      "passed": true
+    },
+    "conversation.scroll": {
+      "ms": 83.353,
+      "budgetMs": 250,
+      "passed": true
+    }
+  },
+  "passed": true,
+  "notes": [
+    "Isolated production UI, fresh browser profile, synthetic database, 1280x900 viewport.",
+    "Navigation includes page creation, login and initial Home render. Workspace interactions use CDP mouse input and two animation frames.",
+    "Conversation opening uses keyboard activation of the focused conversation control.",
+    "Conversation opening loads the latest page of a 1,000-message session. Scroll uses real wheel input after loading all 1,000 messages through the UI.",
+    "Timings include CDP round trips and render polling. Headless measurements do not establish screen-reader or physical-device performance."
+  ]
+}

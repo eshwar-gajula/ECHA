@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createApi } from '../src/api.js';
+import { ChatStreamJournal } from '../src/chat-stream-journal.js';
+import type { ModelRegistry } from '../src/models.js';
+import { Store } from '../src/storage.js';
+
+const frame = (content: string) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content } }] }) + '\n\n';
+const headers = { authorization: 'Bearer ' + ['fixture', 'gateway', 'access', 'credential'].join('-'), 'content-type': 'application/json' };
+const token = headers.authorization.slice(7);
+
+test('discovers and finalizes a scoped saved turn once across tabs without another inference', async () => {
+  const store = new Store(':memory:'); let calls = 0;
+  const registry = { streamChat: async () => {
+    calls++;
+    return new Response(frame('A verified answer') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  } } as unknown as ModelRegistry;
+  const app = createApi(store, token, registry);
+  try {
+    const project = store.createProject('Recovery'), conversation = store.createConversation(project.id, 'Chat');
+    const user = store.addMessage(project.id, conversation.id, 'user', 'Question');
+    const base = `/v1/projects/${project.id}/conversations/${conversation.id}/chat-runs`;
+    const id = randomUUID(), body = JSON.stringify({ privacy: 'local-only', userMessageId: user.id, messages: [{ role: 'user', content: 'Question' }] });
+    const started = await app.request(`${base}/${id}`, { method: 'POST', headers, body });
+    assert.match(await started.text(), /A verified answer/u);
+    const lookup = `${base}/by-message/${user.id}?privacy=local-only`;
+    assert.deepEqual(await (await app.request(lookup, { headers })).json(), { id, state: 'complete' });
+    assert.equal((await app.request(lookup.replace('local-only', 'cloud-assisted'), { headers })).status, 404);
+    const second = await app.request(`${base}/${randomUUID()}`, { method: 'POST', headers, body });
+    assert.equal(second.status, 409);
+    const finalize = () => app.request(`${base}/${id}/finalize?privacy=local-only`, { method: 'POST', headers });
+    const [a, b] = await Promise.all([finalize(), finalize()]);
+    assert.equal(a.status, 200); assert.equal(b.status, 200);
+    const first = await a.json() as { id: string; content: string }, other = await b.json() as { id: string };
+    assert.equal(first.id, other.id); assert.equal(first.content, 'A verified answer'); assert.equal(calls, 1);
+    assert.equal(Number(store.db.prepare("SELECT count(*) AS n FROM messages WHERE conversation_id=? AND role='assistant'").get(conversation.id)?.n), 1);
+  } finally { await app.dispose(); store.close(); }
+});
+
+test('stopping a completed but unfinalized run prevents saving its reply', async () => {
+  const store = new Store(':memory:');
+  const registry = { streamChat: async () => new Response(frame('Answer') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } }) } as unknown as ModelRegistry;
+  const app = createApi(store, token, registry);
+  try {
+    const project = store.createProject('Stop'), conversation = store.createConversation(project.id, 'Chat');
+    const user = store.addMessage(project.id, conversation.id, 'user', 'Question');
+    const path = `/v1/projects/${project.id}/conversations/${conversation.id}/chat-runs/${randomUUID()}`;
+    const started = await app.request(path, { method: 'POST', headers, body: JSON.stringify({ privacy: 'local-only', userMessageId: user.id, messages: [{ role: 'user', content: 'Question' }] }) });
+    await started.text();
+    assert.equal((await app.request(path + '?privacy=local-only', { method: 'DELETE', headers })).status, 200);
+    assert.equal((await app.request(path + '/finalize?privacy=local-only', { method: 'POST', headers })).status, 409);
+  } finally { await app.dispose(); store.close(); }
+});
+
+test('a newer turn prevents a stale reply from being appended', async () => {
+  const store = new Store(':memory:');
+  const registry = { streamChat: async () => new Response(frame('Answer') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } }) } as unknown as ModelRegistry;
+  const app = createApi(store, token, registry);
+  try {
+    const project = store.createProject('Superseded'), conversation = store.createConversation(project.id, 'Chat');
+    const user = store.addMessage(project.id, conversation.id, 'user', 'First');
+    const path = `/v1/projects/${project.id}/conversations/${conversation.id}/chat-runs/${randomUUID()}`;
+    const started = await app.request(path, { method: 'POST', headers, body: JSON.stringify({ privacy: 'local-only', userMessageId: user.id, messages: [{ role: 'user', content: 'First' }] }) });
+    await started.text();
+    store.addMessage(project.id, conversation.id, 'user', 'Second');
+    const response = await app.request(path + '/finalize?privacy=local-only', { method: 'POST', headers });
+    assert.equal(response.status, 409); assert.deepEqual(await response.json(), { error: 'CHAT_RUN_SUPERSEDED' });
+  } finally { await app.dispose(); store.close(); }
+});
+
+test('durable chat reconnect replays from cursor without a second provider call and isolates scope', async () => {
+  const store = new Store(':memory:');
+  let calls = 0;
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  const registry = { streamChat: async () => {
+    calls++;
+    return new Response(new ReadableStream<Uint8Array>({ start(controller) { upstream = controller; } }),
+      { headers: { 'content-type': 'text/event-stream' } });
+  } } as unknown as ModelRegistry;
+  const app = createApi(store, token, registry);
+  try {
+    const project = store.createProject('Journal'), other = store.createProject('Other');
+    const conversation = store.createConversation(project.id, 'Chat');
+    const otherConversation = store.createConversation(other.id, 'Other');
+    const run = randomUUID(), path = `/v1/projects/${project.id}/conversations/${conversation.id}/chat-runs/${run}`;
+    const body = JSON.stringify({ privacy: 'local-only', messages: [{ role: 'user', content: 'Hello' }] });
+    const responsePromise = app.request(path, { method: 'POST', headers, body });
+    const response = await responsePromise;
+    assert.equal(response.status, 200);
+    for (let i = 0; !upstream && i < 100; i++) await delay(10);
+    assert.ok(upstream);
+    const encoder = new TextEncoder();
+    upstream.enqueue(encoder.encode(frame('First')));
+    const reader = response.body!.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    assert.match(first, /id: 1\n/u);
+    await reader.cancel();
+    assert.equal((await app.request(path.replace(project.id, other.id).replace(conversation.id, otherConversation.id) +
+      '?privacy=local-only', { headers })).status, 404);
+    const conflict = await app.request(path, { method: 'POST', headers, body: JSON.stringify({
+      privacy: 'local-only', messages: [{ role: 'user', content: 'Different' }] }) });
+    assert.equal(conflict.status, 409);
+    upstream.enqueue(encoder.encode(frame('Second') + 'data: [DONE]\n\n')); upstream.close();
+    const resumed = await app.request(path + '?privacy=local-only&after=1', { headers });
+    const text = await resumed.text();
+    assert.doesNotMatch(text, /id: 1\n/u);
+    assert.match(text, /Second/u); assert.match(text, /\[DONE\]/u); assert.equal(calls, 1);
+    assert.equal((await app.request(path + '?privacy=local-only&after=999999', { headers })).status, 404);
+  } finally { await app.dispose(); store.close(); }
+});
+
+test('explicit cancellation aborts the run and does not permit another provider invocation', async () => {
+  const store = new Store(':memory:');
+  let calls = 0, aborted = false;
+  const registry = { streamChat: async (_privacy: unknown, _messages: unknown, _model: unknown, signal: AbortSignal) => {
+    calls++;
+    signal.addEventListener('abort', () => { aborted = true; }, { once: true });
+    return new Response(new ReadableStream<Uint8Array>({ start() {} }), { headers: { 'content-type': 'text/event-stream' } });
+  } } as unknown as ModelRegistry;
+  const app = createApi(store, token, registry);
+  try {
+    const project = store.createProject('Cancel'), conversation = store.createConversation(project.id, 'Chat');
+    const path = `/v1/projects/${project.id}/conversations/${conversation.id}/chat-runs/${randomUUID()}`;
+    const body = JSON.stringify({ privacy: 'local-only', messages: [{ role: 'user', content: 'Hello' }] });
+    const response = await app.request(path, { method: 'POST', headers, body });
+    for (let i = 0; !calls && i < 100; i++) await delay(10);
+    assert.equal(calls, 1);
+    assert.equal((await app.request(path + '?privacy=local-only', { method: 'DELETE', headers })).status, 200);
+    assert.ok(aborted);
+    await response.body?.cancel();
+    const replay = await app.request(path, { method: 'POST', headers, body });
+    assert.equal(replay.status, 200);
+    assert.match(await replay.text(), /echa.stream-error/u); assert.equal(calls, 1);
+  } finally { await app.dispose(); store.close(); }
+});
+
+test('journal bounds retention, rejects conflicting keys and marks interrupted runs failed on restart', async () => {
+  const store = new Store(':memory:'); let now = 1000;
+  let journal = new ChatStreamJournal(store.db, () => now);
+  try {
+    const id = randomUUID();
+    assert.equal(journal.open('scope', id, { a: 1 }).owner, true);
+    assert.equal(journal.open('scope', id, { a: 1 }).owner, false);
+    assert.throws(() => journal.open('scope', id, { a: 2 }), /CHAT_RUN_CONFLICT/u);
+    journal.dispose(); journal = new ChatStreamJournal(store.db, () => now);
+    const text = await new Response(journal.subscribe('scope', id, 0)).text();
+    assert.match(text, /failed/u);
+    now += 16 * 60_000;
+    assert.equal(journal.subscribe('scope', id, 0), undefined);
+    assert.equal(journal.open('scope', id, { a: 2 }).owner, true);
+  } finally { journal.dispose(); store.close(); }
+});
+
+test('permanent conversation deletion removes journal data and prevents replay', async () => {
+  const store = new Store(':memory:');
+  const registry = { streamChat: async () => new Response(frame('Private answer') + 'data: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } }) } as unknown as ModelRegistry;
+  const app = createApi(store, token, registry);
+  try {
+    const project = store.createProject('Purge'), conversation = store.createConversation(project.id, 'Chat');
+    const path = `/v1/projects/${project.id}/conversations/${conversation.id}/chat-runs/${randomUUID()}`;
+    const response = await app.request(path, { method: 'POST', headers, body: JSON.stringify({
+      privacy: 'local-only', messages: [{ role: 'user', content: 'Hello' }] }) });
+    assert.match(await response.text(), /Private answer/u);
+    store.deleteConversation(project.id, conversation.id);
+    assert.equal(store.permanentlyDeleteConversation(project.id, conversation.id, conversation.id), 'purged');
+    assert.equal(Number(store.db.prepare('SELECT count(*) AS n FROM chat_stream_frames').get()?.n), 0);
+    assert.equal((await app.request(path + '?privacy=local-only', { headers })).status, 404);
+  } finally { await app.dispose(); store.close(); }
+});
+
+test('buffer pressure retains idempotency tombstones while freeing completed replay storage', async () => {
+  const store = new Store(':memory:');
+  let now = 1000;
+  const journal = new ChatStreamJournal(store.db, () => now++);
+  try {
+    const first = randomUUID();
+    for (let i = 0; i < 32; i++) {
+      const id = i === 0 ? first : randomUUID();
+      assert.equal(journal.open('scope', id, { i }).owner, true);
+      journal.finish('scope', id, 'complete');
+    }
+    assert.equal(journal.open('scope', randomUUID(), {}).owner, true);
+    const expired = store.db.prepare("SELECT id FROM chat_stream_runs WHERE state='expired'").get() as { id: string };
+    assert.ok(expired);
+    const original = expired.id === first ? { i: 0 } : undefined;
+    assert.ok(original, 'oldest insertion is evicted first');
+    assert.equal(journal.open('scope', first, original).owner, false);
+    assert.match(await new Response(journal.subscribe('scope', first, 0)).text(), /expired/u);
+  } finally { journal.dispose(); store.close(); }
+});

@@ -1,0 +1,27 @@
+.conversation-history-navigation {
+  margin-block: .5rem;
+  padding: .35rem .65rem;
+  border: 1px solid var(--border, #88978c);
+  border-radius: .5rem;
+  background: var(--card, #f8faf6);
+  color: var(--foreground, inherit);
+  font-size: .875rem;
+}
+.conversation-history-navigation:not([open]) { position: sticky; top: 0; z-index: 2; }
+.conversation-history-navigation summary { cursor: pointer; font-weight: 600; }
+.conversation-history-navigation > div { display: grid; gap: .5rem; padding-block: .5rem; }
+.conversation-history-navigation nav, .conversation-history-navigation form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.conversation-history-navigation button, .conversation-history-navigation input {
+  border: 1px solid var(--border, #88978c);
+  border-radius: .4rem;
+  background: var(--background, transparent);
+  color: inherit;
+  padding: .3rem .55rem;
+}
+.conversation-history-navigation button:disabled { opacity: .5; cursor: not-allowed; }
+.conversation-history-navigation input { width: 5rem; }
+.conversation-history-navigation :focus-visible { outline: 2px solid var(--ring, #397f51); outline-offset: 2px; }
+.virtual-conversation-list article { scroll-margin-top: 3rem; }
+@media (max-width: 600px) {
+  .conversation-history-navigation:not([open]) { position: static; }
+}

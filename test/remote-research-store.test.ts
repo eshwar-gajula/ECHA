@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { Store } from '../src/storage.js';
+import { DATABASE_SCHEMA_VERSION } from '../src/schema-version.js';
+import { isRemoteResearchId, RemoteResearchStore } from '../src/remote-research-store.js';
+import type { RemoteResearchSource } from '../src/remote-research-source.js';
+
+function source(text = 'Latency is 24 milliseconds.\nReliability is 99 percent.'): RemoteResearchSource {
+  return { url: 'https://docs.example.org/guide', title: 'Guide', text, excerpts: [text],
+    sha256: createHash('sha256').update(text).digest('hex'), fetchedAt: '2024-01-02T00:00:00.000Z',
+    publishedAt: null, modifiedAt: null };
+}
+
+test('remote versions persist, remain project scoped and provide hash-bound citation previews', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-remote-research-'));
+  const path = join(dir, 'store.db');
+  let store = new Store(path);
+  try {
+    const project = store.createProject('One'), other = store.createProject('Two');
+    let remote = new RemoteResearchStore(store);
+    const saved = remote.save(project.id, source(), 0);
+    assert.ok(isRemoteResearchId(saved.sourceId));
+    assert.equal(remote.save(project.id, source(), 0).sourceId, saved.sourceId);
+    assert.deepEqual(remote.list(other.id), []);
+    assert.equal(remote.read(other.id, saved.sourceId, saved.sha256), undefined);
+    assert.equal(remote.read(project.id, saved.sourceId, '0'.repeat(64)), undefined);
+    assert.equal(remote.read(project.id, saved.sourceId, saved.sha256, 2, 2)?.content, 'Reliability is 99 percent.');
+    assert.throws(() => remote.read(project.id, saved.sourceId, saved.sha256, 3, 3), /INVALID_KNOWLEDGE_LOCATION/u);
+    assert.equal(remote.search(project.id, 'reliability')[0]?.sourceId, saved.sourceId);
+    assert.deepEqual(remote.search(other.id, 'reliability'), []);
+    store.close(); store = new Store(path); remote = new RemoteResearchStore(store);
+    assert.equal(remote.list(project.id)[0]?.sha256, saved.sha256);
+    assert.equal(remote.delete(other.id, saved.sourceId), false);
+    assert.equal(remote.delete(project.id, saved.sourceId), true);
+    assert.equal(remote.read(project.id, saved.sourceId, saved.sha256), undefined);
+    const later = remote.save(project.id, source(), 0);
+    assert.notEqual(later.sourceId, saved.sourceId);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('privacy revisions, corrupted content and source limits fail closed', () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Privacy'), remote = new RemoteResearchStore(store);
+    assert.throws(() => remote.save(project.id, { ...source(), sha256: '0'.repeat(64) }, 0), /INVALID/u);
+    const saved = remote.save(project.id, source(), 0);
+    store.setProjectPrivacyPolicy(project.id, 0, 'local-only');
+    assert.throws(() => remote.save(project.id, source('New text'), 0), /PRIVACY_DENIED/u);
+    store.setProjectPrivacyPolicy(project.id, 1, 'cloud-assisted');
+    assert.throws(() => remote.save(project.id, source('New text'), 0), /PRIVACY_DENIED/u);
+    store.db.prepare('UPDATE remote_research_sources SET content=? WHERE id=?').run('tampered', Number(saved.sourceId));
+    assert.equal(remote.read(project.id, saved.sourceId, saved.sha256), undefined);
+    assert.deepEqual(remote.list(project.id), []);
+    assert.deepEqual(remote.search(project.id, 'tampered'), []);
+    for (let i = 1; i < 32; i++) remote.save(project.id, source('Version ' + i), 2);
+    assert.throws(() => remote.save(project.id, source('Overflow'), 2), /SOURCE_LIMIT/u);
+  } finally { store.close(); }
+});
+
+test('schema upgrade reserves disjoint citation IDs and enforces local ID ceiling', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-remote-migrate-'));
+  const path = join(dir, 'store.db');
+  let store: Store | undefined = new Store(path);
+  try {
+    const project = store.createProject('Migration');
+    store.db.exec(`DROP TRIGGER knowledge_document_id_range_insert; DROP TRIGGER knowledge_document_id_range_update;
+      DROP TABLE remote_research_sources; PRAGMA user_version=60`);
+    store.close(); store = undefined;
+    store = new Store(path);
+    assert.equal(Number(store.db.prepare('PRAGMA user_version').get()?.user_version), DATABASE_SCHEMA_VERSION);
+    const remote = new RemoteResearchStore(store).save(project.id, source(), 0);
+    assert.equal(remote.sourceId, '4500000000000000');
+    store.syncKnowledgeDocuments(project.id, dir, [], null);
+    assert.throws(() => store!.db.prepare(`INSERT INTO knowledge_documents(id,project_id,relative_path,sha256,content,byte_length,modified_at,indexed_at)
+      VALUES(?,?,?,?,?,?,?,?)`).run(4500000000000000, project.id, 'x', '0'.repeat(64), 'x', 1, 'now', 'now'), /KNOWLEDGE_SOURCE_ID_RANGE/u);
+    assert.equal(store.db.prepare('PRAGMA foreign_key_check').all().length, 0);
+  } finally { store?.close(); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -1,0 +1,19 @@
+# Engineering references and compatibility
+
+The [technology inventory](technology-inventory.json) records the installed versions, declared licenses and repository metadata of direct JavaScript dependencies in the server and web workspaces. Run `pnpm check:technologies` after installing the locked dependencies. Regenerate it with `node scripts/inventory-technologies.mjs` after reviewing a dependency change. The inventory describes installed package metadata and does not replace a transitive license or security audit.
+
+| Area | Public reference | ECHA integration and compatibility |
+|---|---|---|
+| Conversation and tools | [OpenAI Responses](https://developers.openai.com/api/reference/responses/overview), [Agents SDK](https://developers.openai.com/api/docs/guides/agents/sdk) | Optional Responses adapter under ECHA's registry and permissions. Agents SDK integration remains unevaluated for production. Installed SDK version and license are in the inventory. |
+| Engineering | [Codex App Server](https://developers.openai.com/codex/app-server/), [Codex source](https://github.com/openai/codex) | Direct local stdio client. The Windows sandbox readiness gate prevents production execution on this host. Public interfaces do not establish private product internals. |
+| Personal assistance | [Dots documentation](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) | ECHA-owned durable agents and activity implement documented behavior. No private Dot runtime is assumed. |
+| Tool protocol | [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25) | Bounded stdio and Streamable HTTP client integration. Further protocol features remain in the queue. |
+| Browser | [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/), [protocol source](https://github.com/ChromeDevTools/devtools-protocol) | Direct CDP with installed-browser checks. Browser versions can differ in supported domains. |
+| Windows | [Microsoft UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/entry-uiauto-win32), [Rust windows crate](https://github.com/microsoft/windows-rs) | Rust sidecar uses Windows APIs under explicit approvals. Cross-user and protected desktop restrictions apply. Cargo dependencies are pinned by their lockfile. |
+| Local models | [Ollama API](https://docs.ollama.com/api), [llama.cpp](https://github.com/ggml-org/llama.cpp) | Ollama and OpenAI-compatible routes have separate capabilities. Model licensing depends on the particular model. Direct llama.cpp integration is not established. |
+| Desktop | [Tauri v2](https://v2.tauri.app/) | Desktop packaging remains an acceptance item. Tauri is not installed in this checkout. |
+| Storage | [SQLite](https://www.sqlite.org/docs.html), [Node SQLite](https://nodejs.org/api/sqlite.html) | Versioned SQLite migrations, WAL and FTS5 run through Node's SQLite API. |
+| Operations | [OpenTelemetry](https://opentelemetry.io/docs/), [Temporal](https://docs.temporal.io/) | ECHA uses local diagnostics and its own durable scheduler. External telemetry export and Temporal are not integrated. |
+| Web and API | [React](https://react.dev/), [TanStack Query](https://tanstack.com/query/latest), [Hono](https://hono.dev/), [Elysia](https://elysiajs.com/), [TypeBox](https://github.com/sinclairzx81/typebox), [Radix](https://www.radix-ui.com/), [Tailwind](https://tailwindcss.com/) | The React workspace uses TanStack Query and accessible primitives. Hono serves the authenticated gateway, Elysia handles the mounted parser, and TypeBox validates runtime contracts. Version and license metadata are checked against the installed packages. |
+
+Compatibility evidence is recorded in [TEST_RESULTS.md](TEST_RESULTS.md). Public documentation establishes API intent. Actual platform, provider, security and release acceptance still requires the corresponding tests in [TRACEABILITY.md](TRACEABILITY.md).

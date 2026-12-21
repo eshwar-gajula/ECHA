@@ -1,0 +1,57 @@
+{
+  "name": "echa-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "native:build": "node scripts/build-native-workspace.mjs",
+    "dev": "pnpm run native:build && tsx watch src/main.ts",
+    "start": "pnpm run native:build && node dist/main.js",
+    "build": "pnpm run native:build && tsc -p tsconfig.json",
+    "release:windows": "node scripts/build-windows-release.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm run native:build && node scripts/run-root-tests.mjs",
+    "check:acceptance": "node scripts/check-acceptance.mjs",
+    "check:architecture": "node scripts/check-architecture.mjs",
+    "check:technologies": "node scripts/inventory-technologies.mjs --check",
+    "check:inventory": "node scripts/check-subsystem-inventory.mjs",
+    "check:staged-secrets": "tsx scripts/check-staged-secrets.ts",
+    "check:release": "node scripts/check-acceptance.mjs --release",
+    "test:phase": "node scripts/test-phase.mjs",
+    "probe:browser-accessibility": "tsx scripts/probe-browser-accessibility.ts",
+    "probe:engineering": "tsx scripts/probe-local-engineering.ts --run-local-engineering",
+    "probe:isolated-agent": "tsx scripts/probe-local-isolated-agent.ts --run-local-isolated-agent",
+    "probe:project-vision": "tsx scripts/probe-local-project-vision.ts",
+    "cli": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@elysia/node": "1.4.7",
+    "@fontsource/noto-sans": "5.3.1",
+    "@fontsource/noto-sans-devanagari": "5.3.2",
+    "@hono/node-server": "2.1.11",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@napi-rs/canvas": "1.2.1",
+    "docx": "9.16.2",
+    "elysia": "1.4.32",
+    "fast-xml-parser": "5.12.1",
+    "fflate": "0.8.3",
+    "hono": "4.13.23",
+    "marked": "18.4.1",
+    "openai": "7.72.0",
+    "pdfjs-dist": "6.5.438",
+    "pdfkit": "0.21.0",
+    "pptxgenjs": "4.0.1",
+    "typebox": "1.4.7",
+    "typescript-compiler": "npm:typescript@5.9.3",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/pdfkit": "0.17.7",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

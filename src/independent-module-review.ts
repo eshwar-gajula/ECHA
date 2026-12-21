@@ -1,0 +1,136 @@
+import { posix } from 'node:path';
+import ts from 'typescript-compiler';
+import { isSecurityReviewPath } from './secure-code-review.js';
+
+export type ModuleReviewFinding = {
+  path: string;
+  line: number;
+  rule: 'local-missing-export' | 'unresolved-relative-module' | 'type-only-import-required' | 'type-only-value-use' | 'syntax-error' | 'local-type-mismatch' | 'incomplete-return-path' | 'unreachable-code' | 'switch-fallthrough' | 'nullable-access';
+  severity: 'review' | 'high';
+};
+
+/** Check module contracts using only the captured sources. No workspace configuration or code is loaded. */
+export function reviewWorkspaceModuleLinks(files: Record<string, string>, limit = 100): ModuleReviewFinding[] {
+  if (!Number.isInteger(limit) || limit < 0 || limit > 100) throw new Error('INVALID_REVIEW_LIMIT');
+  // JavaScript participates in syntax review too. TypeScript sources also
+  // participate in the bounded local contract checks below.
+  const entries = Object.entries(files).filter(([path]) => isSecurityReviewPath(path));
+  // The union of the compiler and test snapshots can contain 256 files and
+  // 8 MiB when their non-TypeScript entries differ.
+  if (entries.length > 256 || entries.some(([, source]) => Buffer.byteLength(source) > 65_536 || source.includes('\0')) ||
+      entries.reduce((total, [, source]) => total + Buffer.byteLength(source), 0) > 8 * 1024 * 1024) throw new Error('INVALID_REVIEW_SOURCE');
+  if (!limit || !entries.length) return [];
+  const normalize = (path: string) => posix.normalize(path.replaceAll('\\', '/'));
+  const sources = new Map(entries.map(([path, source]) => ['/workspace/' + normalize(path), source]));
+  const options: import('typescript-compiler').CompilerOptions = {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve, allowJs: true, checkJs: false, noLib: true, types: [],
+    verbatimModuleSyntax: true, isolatedModules: true, strict: true, noImplicitReturns: true,
+    allowUnreachableCode: false, noFallthroughCasesInSwitch: true, noEmit: true
+  };
+  const host: import('typescript-compiler').CompilerHost = {
+    getSourceFile: (path, version) => {
+      const source = sources.get(normalize(path));
+      return source === undefined ? undefined : ts.createSourceFile(normalize(path), source, version, true);
+    },
+    getDefaultLibFileName: () => '/unavailable-lib.d.ts',
+    writeFile: () => {}, getCurrentDirectory: () => '/workspace', getDirectories: () => [],
+    directoryExists: path => normalize(path) === '/workspace' || [...sources.keys()].some(key => key.startsWith(normalize(path).replace(/\/$/u, '') + '/')),
+    fileExists: path => sources.has(normalize(path)), readFile: path => sources.get(normalize(path)),
+    getCanonicalFileName: normalize, useCaseSensitiveFileNames: () => true, getNewLine: () => '\n', realpath: normalize
+  };
+  const program = ts.createProgram([...sources.keys()], options, host);
+  const checker = program.getTypeChecker();
+  const findings: ModuleReviewFinding[] = [];
+  const localModule = (declaration: import('typescript-compiler').Node): boolean => {
+    let current: import('typescript-compiler').Node | undefined = declaration;
+    while (current && !ts.isSourceFile(current)) {
+      if ((ts.isImportDeclaration(current) || ts.isExportDeclaration(current)) && current.moduleSpecifier) {
+        const symbol = checker.getSymbolAtLocation(current.moduleSpecifier);
+        return !!symbol?.declarations?.some(item => ts.isSourceFile(item) && sources.has(normalize(item.fileName)));
+      }
+      current = current.parent;
+    }
+    return false;
+  };
+  const nodeAt = (file: import('typescript-compiler').SourceFile, position: number): import('typescript-compiler').Node => {
+    let result: import('typescript-compiler').Node = file;
+    const visit = (node: import('typescript-compiler').Node): void => {
+      if (node.getFullStart() <= position && position < node.getEnd()) { result = node; ts.forEachChild(node, visit); }
+    };
+    visit(file);
+    return result;
+  };
+  for (const file of program.getSourceFiles()) {
+    if (!sources.has(normalize(file.fileName))) continue;
+    const path = normalize(file.fileName).slice('/workspace/'.length);
+    const add = (position: number, rule: ModuleReviewFinding['rule']) => {
+      const line = file.getLineAndCharacterOfPosition(position).line + 1;
+      if (!findings.some(finding => finding.path === path && finding.line === line && finding.rule === rule)) {
+        // A parse error prevents trustworthy verification and cannot be
+        // dismissed through a review rationale. Other diagnostics remain
+        // reviewable because the bounded compiler omits project configuration.
+        findings.push({ path, line, rule, severity: rule === 'syntax-error' ? 'high' : 'review' });
+      }
+    };
+    // Parse errors can prevent semantic checks from running correctly. Report them
+    // independently using source locations, without exposing compiler messages.
+    for (const diagnostic of program.getSyntacticDiagnostics(file)) {
+      if (findings.length >= limit) return findings;
+      if (diagnostic.start !== undefined) add(diagnostic.start, 'syntax-error');
+    }
+    // JavaScript projects can use different type-checking configurations.
+    // Check their syntax without claiming a project-specific type analysis.
+    if (/\.(?:js|jsx|mjs|cjs)$/iu.test(path)) continue;
+    for (const diagnostic of program.getSemanticDiagnostics(file)) {
+      if (findings.length >= limit) return findings;
+      if (diagnostic.start === undefined) continue;
+      if ([2355, 2366, 7030].includes(diagnostic.code)) {
+        add(diagnostic.start, 'incomplete-return-path');
+        continue;
+      }
+      if (diagnostic.code === 7027 || diagnostic.code === 7029) {
+        add(diagnostic.start, diagnostic.code === 7027 ? 'unreachable-code' : 'switch-fallthrough');
+        continue;
+      }
+      if ([2531, 2532, 2533, 2721, 2722, 18047, 18048, 18049].includes(diagnostic.code)) {
+        add(diagnostic.start, 'nullable-access');
+        continue;
+      }
+      // A missing explicit source module may be generated or excluded from the
+      // snapshot. Surface it for review without claiming the file is absent on disk.
+      if (diagnostic.code === 2307) {
+        const node = nodeAt(file, diagnostic.start);
+        const parent = node.parent;
+        if (ts.isStringLiteral(node) && parent && (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) &&
+            /^(?:\.\.?\/).+\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/iu.test(node.text)) {
+          const target = posix.normalize(posix.join(posix.dirname(path), node.text));
+          if (!target.startsWith('../') && isSecurityReviewPath(target)) add(diagnostic.start, 'unresolved-relative-module');
+        }
+        continue;
+      }
+      // These diagnostics concern expressions in the captured source. External
+      // declarations and project compiler settings are unavailable in this review.
+      // 2367 identifies comparisons between statically disjoint types, including
+      // unreachable state checks after narrowing. Keep the compiler's location
+      // and omit its message, which can contain source literals.
+      if ([2322, 2345, 2367].includes(diagnostic.code)) {
+        add(diagnostic.start, 'local-type-mismatch');
+        continue;
+      }
+      const rule: ModuleReviewFinding['rule'] | undefined = [2305, 2724, 2614, 1192].includes(diagnostic.code) ? 'local-missing-export'
+        : [1484, 1205].includes(diagnostic.code) ? 'type-only-import-required'
+        : [1361, 1362].includes(diagnostic.code) ? 'type-only-value-use' : undefined;
+      if (!rule) continue;
+      const node = nodeAt(file, diagnostic.start);
+      let isLocal = localModule(node);
+      if (!isLocal && rule === 'type-only-value-use') {
+        const symbol = checker.getSymbolAtLocation(node);
+        isLocal = !!symbol?.declarations?.some(localModule);
+      }
+      if (!isLocal) continue;
+      add(diagnostic.start, rule);
+    }
+  }
+  return findings;
+}

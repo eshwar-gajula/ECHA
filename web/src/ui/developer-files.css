@@ -1,0 +1,117 @@
+.developer-files-integrated { min-width: 0; margin-top: 13px; }
+.developer-files-panel { min-width: 0; padding: 17px; border: 1px solid #e0e8dd; border-radius: 12px; background: #fff; color: #26392c; }
+.developer-files-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; margin-bottom: 15px; }
+.developer-files-heading h2 { margin: 3px 0 4px; color: #2e4c36; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.developer-files-subtitle { max-width: 70ch; margin: 0; color: #6c7a6e; font-size: 11px; line-height: 1.6; }
+.developer-files-task { flex: 0 0 auto; border: 1px solid #dbe6d8; border-radius: 999px; padding: 5px 9px; background: #f7faf5; color: #49624c; font-size: 10px; font-weight: 700; text-transform: capitalize; }
+.developer-files-layout { display: grid; grid-template-columns: minmax(200px, .7fr) minmax(0, 1.6fr); align-items: start; gap: 13px; min-width: 0; }
+.developer-file-browser, .developer-file-editor { min-width: 0; border: 1px solid #e5ebe2; border-radius: 10px; background: #fcfdfb; }
+.developer-file-browser { overflow: hidden; }
+.developer-file-search { display: grid; gap: 6px; padding: 12px; border-bottom: 1px solid #e8eee6; }
+.developer-file-search label { color: #526755; font-size: 10px; font-weight: 700; }
+.developer-file-search > div { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.developer-file-search input { min-width: 0; width: 100%; min-height: 40px; padding: 7px 9px; border: 1px solid #d8e2d5; border-radius: 7px; background: #fff; color: #26392c; font: inherit; font-size: 11px; }
+.developer-file-search button, .developer-file-state button, .developer-file-search-results .developer-file-list-heading button, .developer-file-up, .developer-file-editor-actions button, .developer-file-footer button, .developer-file-confirm button { min-height: 40px; padding: 7px 10px; border: 1px solid #d4e0d2; border-radius: 7px; background: #f7faf5; color: #315f3f; font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; }
+.developer-file-search button:disabled, .developer-file-editor-actions button:disabled { cursor: not-allowed; opacity: .55; }
+.developer-file-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 41px; padding: 6px 10px; border-bottom: 1px solid #edf1eb; }
+.developer-file-list-heading h3 { min-width: 0; margin: 0; color: #526755; font-size: 10px; font-weight: 800; }
+.developer-file-list-heading button { min-height: 32px !important; padding: 4px 7px !important; font-size: 9px !important; }
+.developer-file-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid #edf1eb; color: #8a968b; font-size: 10px; }
+.developer-file-breadcrumbs > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.developer-file-breadcrumbs button { min-height: 32px; padding: 3px 5px; border: 0; border-radius: 5px; background: transparent; color: #47644b; font: inherit; font-size: 10px; cursor: pointer; overflow-wrap: anywhere; }
+.developer-file-breadcrumbs button[aria-current="location"] { color: #243f2c; font-weight: 800; }
+.developer-file-list, .developer-file-results { display: grid; max-height: 300px; overflow: auto; margin: 0; padding: 5px; list-style: none; overscroll-behavior: contain; }
+.developer-file-list li + li, .developer-file-results li + li { border-top: 1px solid #eff2ed; }
+.developer-file-list > li > button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 40px; padding: 6px; border: 0; border-radius: 6px; background: transparent; color: #384d3c; font: inherit; text-align: left; cursor: pointer; }
+.developer-file-list > li > button:hover, .developer-file-list > li > button.selected { background: #eef5ec; }
+.developer-file-icon { display: grid; place-items: center; width: 21px; height: 21px; flex: 0 0 auto; border-radius: 5px; background: #f1f5ef; color: #608067; font-size: 15px; font-weight: 800; }
+.developer-file-icon.directory { background: #edf4e9; color: #567d4c; }
+.developer-file-name { min-width: 0; color: #394f3e; font-size: 10px; font-weight: 600; overflow-wrap: anywhere; }
+.developer-file-list small { flex: 0 0 auto; margin-left: auto; color: #8b958c; font-size: 9px; }
+.developer-file-up { margin: 7px 8px 0; min-height: 34px !important; }
+.developer-file-state { margin: 0; padding: 12px; color: #6f7d70; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.developer-file-state[role="alert"] { color: #843e35; }
+.developer-file-state p { margin: 0 0 7px; }
+.developer-file-meta { margin: 0; padding: 8px 10px 10px; color: #849085; font-size: 9px; line-height: 1.5; }
+.developer-file-search-results { border-bottom: 1px solid #e8eee6; }
+.developer-file-results { max-height: 230px; }
+.developer-file-results button { display: grid; justify-items: start; gap: 4px; width: 100%; min-height: 52px; padding: 8px 6px; border: 0; border-radius: 6px; background: transparent; color: #415743; text-align: left; cursor: pointer; }
+.developer-file-results button:hover { background: #f0f6ee; }
+.developer-file-results strong { max-width: 100%; font-size: 10px; overflow-wrap: anywhere; }
+.developer-file-results span { color: #748276; font-size: 9px; }
+.developer-file-results code { max-width: 100%; color: #667468; font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.developer-file-editor { overflow: hidden; }
+.developer-file-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 54px; padding: 9px 12px; border-bottom: 1px solid #e7ece4; background: #fff; }
+.developer-file-editor-heading > div:first-child { min-width: 0; }
+.developer-file-editor-heading h3 { margin: 0; color: #344a38; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.developer-file-editor-heading p { margin: 2px 0 0; color: #849085; font-size: 9px; overflow-wrap: anywhere; }
+.developer-file-editor-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 5px; }
+.developer-file-quiet-button { min-height: 34px !important; padding: 5px 8px !important; background: #fff !important; font-size: 9px !important; }
+.developer-file-editor-empty { display: grid; min-height: 350px; place-items: center; margin: 0; padding: 20px; color: #7a887c; font-size: 11px; text-align: center; }
+.developer-monaco-shell { height: 460px; min-width: 0; background: #fff; }
+.developer-file-modes { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 10px; border-bottom: 1px solid #e7ece4; background: #fff; }
+.developer-file-modes button { min-height: 36px; padding: 5px 10px; border: 1px solid #d8e2d5; border-radius: 7px; background: #fff; color: #47644b; font: inherit; font-size: 11px; cursor: pointer; }
+.developer-file-modes button[aria-pressed="true"] { background: #eef5ec; border-color: #adc5aa; color: #294c31; font-weight: 700; }
+.monaco-editor-host { width: 100%; height: 100%; min-width: 0; }
+.developer-edit-view { height: 100%; min-width: 0; display: flex; flex-direction: column; }
+.developer-edit-view .monaco-editor-host { flex: 1 1 auto; min-height: 120px; }
+.developer-diagnostics { flex: 0 0 auto; max-height: 145px; overflow: auto; border-top: 1px solid #e1e9df; background: #f8faf6; color: #526755; font-size: 11px; }
+.developer-diagnostics summary { padding: 7px 10px; cursor: pointer; font-weight: 700; }
+.developer-diagnostics p { margin: 5px 10px 8px; line-height: 1.5; }
+.developer-diagnostics ul { margin: 0; padding: 0 8px; list-style: none; }
+.developer-diagnostics button { display: grid; gap: 3px; width: 100%; min-height: 36px; padding: 6px; border: 0; background: transparent; color: #744338; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.developer-diagnostics button:focus-visible, .developer-diagnostics summary:focus-visible { outline: 3px solid #79aa8d; outline-offset: -2px; }
+.developer-diff-view { height: 100%; min-width: 0; display: flex; flex-direction: column; }
+.developer-git-diff { height: 100%; min-width: 0; display: flex; flex-direction: column; }
+.developer-git-diff .developer-diff-view { flex: 1 1 auto; min-height: 0; }
+.developer-diff-view .monaco-editor-host { flex: 1 1 auto; min-height: 0; }
+.developer-diff-status { margin: 0; padding: 5px 10px; color: #526755; font-size: 10px; background: #f7faf5; }
+.developer-monaco-loading { display: grid; height: 100%; min-height: 260px; place-items: center; padding: 16px; color: #748276; font-size: 11px; }
+.developer-file-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 54px; padding: 8px 11px; border-top: 1px solid #e7ece4; background: #fafcf9; }
+.developer-file-footer p { min-width: 0; margin: 0; color: #68796b; font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.developer-file-footer p.changed { color: #705727; font-weight: 700; }
+.developer-file-footer button { flex: 0 0 auto; background: #eff6ec; }
+.developer-file-footer button:disabled { cursor: not-allowed; opacity: .55; }
+.developer-file-warning { margin: 0; padding: 8px 11px; border-top: 1px solid #f0d5cf; background: #fff8f6; color: #843e35; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.developer-file-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 9px 11px; border-top: 1px solid #e7ece4; background: #f9f6ed; }
+.developer-file-confirm p { flex: 1 1 180px; margin: 0; color: #66562e; font-size: 10px; line-height: 1.5; }
+.developer-files-panel :is(button, input):focus-visible { outline: 3px solid #79aa8d; outline-offset: 2px; }
+.developer-files-panel button:disabled { cursor: not-allowed; }
+
+@media (max-width: 900px) {
+  .developer-files-layout { grid-template-columns: minmax(0, 1fr); }
+  .developer-file-list, .developer-file-results { max-height: 240px; }
+  .developer-monaco-shell { height: 400px; }
+}
+@media (max-width: 540px) {
+  .developer-file-modes button { min-height: 44px; }
+  .developer-files-panel { padding: 13px; }
+  .developer-files-heading { flex-direction: column; gap: 8px; }
+  .developer-files-task { align-self: flex-start; }
+  .developer-file-editor-heading { align-items: flex-start; flex-direction: column; }
+  .developer-file-editor-actions { width: 100%; }
+  .developer-file-footer { align-items: stretch; flex-direction: column; }
+  .developer-file-footer button { width: 100%; min-height: 44px; }
+  .developer-file-search > div { flex-wrap: wrap; }
+  .developer-file-search input, .developer-file-search button { flex: 1 1 100%; min-height: 44px; }
+  .developer-monaco-shell { height: 360px; }
+}
+
+.developer-validation, .developer-workspace-context, .developer-checkpoints { border: 1px solid var(--border, #dce1e7); border-radius: 12px; padding: 14px; margin: 12px 0; }
+.developer-checkpoints button { cursor: pointer; }
+.developer-html-preview { border: 1px solid var(--border, #dce1e7); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.developer-html-preview iframe { width: 100%; min-height: 320px; border: 1px solid var(--border, #dce1e7); margin-top: 10px; }
+.developer-workspace-context p { margin: 4px 0; font-size: 0.85rem; }
+.developer-workspace-context button { cursor: pointer; }
+.developer-execution-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; margin: 10px 0 0; font-size: 0.85rem; }
+.developer-execution-details dt { font-weight: 600; }
+.developer-execution-details dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .developer-execution-details { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .developer-execution-details dd { margin-bottom: 6px; }
+}
+.developer-validation p { margin: 4px 0; font-size: 0.85rem; }
+.developer-validation button { cursor: pointer; }
+.developer-validation ul { max-height: 220px; overflow: auto; padding-left: 20px; overflow-wrap: anywhere; }
+
+.developer-test-output { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8rem; }

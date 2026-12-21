@@ -1,0 +1,566 @@
+{
+  "schemaVersion": 1,
+  "scope": "Installed direct JavaScript dependencies",
+  "packages": [
+    {
+      "workspace": ".",
+      "kind": "development",
+      "name": "@types/node",
+      "requested": "24.19.4",
+      "installedName": "@types/node",
+      "version": "24.19.4",
+      "license": "MIT",
+      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "development",
+      "name": "@types/pdfkit",
+      "requested": "0.17.7",
+      "installedName": "@types/pdfkit",
+      "version": "0.17.7",
+      "license": "MIT",
+      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "development",
+      "name": "tsx",
+      "requested": "4.23.15",
+      "installedName": "tsx",
+      "version": "4.23.15",
+      "license": "MIT",
+      "repository": "privatenumber/tsx"
+    },
+    {
+      "workspace": ".",
+      "kind": "development",
+      "name": "typescript",
+      "requested": "7.0.2",
+      "installedName": "typescript",
+      "version": "7.0.2",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/microsoft/TypeScript.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "@fontsource/noto-sans",
+      "requested": "5.3.1",
+      "installedName": "@fontsource/noto-sans",
+      "version": "5.3.1",
+      "license": "OFL-1.1",
+      "repository": "git+https://github.com/fontsource/font-files.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "@fontsource/noto-sans-devanagari",
+      "requested": "5.3.2",
+      "installedName": "@fontsource/noto-sans-devanagari",
+      "version": "5.3.2",
+      "license": "OFL-1.1",
+      "repository": "git+https://github.com/fontsource/font-files.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "@hono/node-server",
+      "requested": "2.1.11",
+      "installedName": "@hono/node-server",
+      "version": "2.1.11",
+      "license": "MIT",
+      "repository": "git+https://github.com/honojs/node-server.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "@modelcontextprotocol/sdk",
+      "requested": "1.32.3",
+      "installedName": "@modelcontextprotocol/sdk",
+      "version": "1.32.3",
+      "license": "MIT",
+      "repository": "git+https://github.com/modelcontextprotocol/typescript-sdk.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "@napi-rs/canvas",
+      "requested": "1.2.1",
+      "installedName": "@napi-rs/canvas",
+      "version": "1.2.1",
+      "license": "MIT",
+      "repository": "git+https://github.com/Brooooooklyn/canvas.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "docx",
+      "requested": "9.16.2",
+      "installedName": "docx",
+      "version": "9.16.2",
+      "license": "MIT",
+      "repository": "git+https://github.com/dolanmiu/docx.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "elysia",
+      "requested": "1.4.32",
+      "installedName": "elysia",
+      "version": "1.4.32",
+      "license": "MIT",
+      "repository": "https://github.com/elysiajs/elysia"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "fast-xml-parser",
+      "requested": "5.12.1",
+      "installedName": "fast-xml-parser",
+      "version": "5.12.1",
+      "license": "MIT",
+      "repository": "git+https://github.com/NaturalIntelligence/fast-xml-parser.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "fflate",
+      "requested": "0.8.3",
+      "installedName": "fflate",
+      "version": "0.8.3",
+      "license": "MIT",
+      "repository": "https://github.com/101arrowz/fflate"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "hono",
+      "requested": "4.13.23",
+      "installedName": "hono",
+      "version": "4.13.23",
+      "license": "MIT",
+      "repository": "git+https://github.com/honojs/hono.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "marked",
+      "requested": "18.4.1",
+      "installedName": "marked",
+      "version": "18.4.1",
+      "license": "MIT",
+      "repository": "git+https://github.com/markedjs/marked.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "openai",
+      "requested": "7.72.0",
+      "installedName": "openai",
+      "version": "7.72.0",
+      "license": "Apache-2.0",
+      "repository": "github:openai/openai-node"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "pdfjs-dist",
+      "requested": "6.5.438",
+      "installedName": "pdfjs-dist",
+      "version": "6.5.438",
+      "license": "Apache-2.0",
+      "repository": "git+https://github.com/mozilla/pdf.js.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "pdfkit",
+      "requested": "0.21.0",
+      "installedName": "pdfkit",
+      "version": "0.21.0",
+      "license": "MIT",
+      "repository": "https://github.com/foliojs/pdfkit.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "pptxgenjs",
+      "requested": "4.0.1",
+      "installedName": "pptxgenjs",
+      "version": "4.0.1",
+      "license": "MIT",
+      "repository": "git+https://github.com/gitbrent/PptxGenJS.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "typebox",
+      "requested": "1.4.7",
+      "installedName": "typebox",
+      "version": "1.4.7",
+      "license": "MIT",
+      "repository": "https://github.com/sinclairzx81/typebox"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "typescript-compiler",
+      "requested": "npm:typescript@5.9.3",
+      "installedName": "typescript",
+      "version": "5.9.3",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/microsoft/TypeScript.git"
+    },
+    {
+      "workspace": ".",
+      "kind": "runtime",
+      "name": "zod",
+      "requested": "4.6.6",
+      "installedName": "zod",
+      "version": "4.6.6",
+      "license": "MIT",
+      "repository": "git+https://github.com/colinhacks/zod.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "@tailwindcss/vite",
+      "requested": "^4.3.5",
+      "installedName": "@tailwindcss/vite",
+      "version": "4.3.5",
+      "license": "MIT",
+      "repository": "https://github.com/tailwindlabs/tailwindcss.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "@types/react",
+      "requested": "19.2.17",
+      "installedName": "@types/react",
+      "version": "19.2.17",
+      "license": "MIT",
+      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "@types/react-dom",
+      "requested": "19.2.3",
+      "installedName": "@types/react-dom",
+      "version": "19.2.3",
+      "license": "MIT",
+      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "@vitejs/plugin-react",
+      "requested": "4.7.0",
+      "installedName": "@vitejs/plugin-react",
+      "version": "4.7.0",
+      "license": "MIT",
+      "repository": "git+https://github.com/vitejs/vite-plugin-react.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "tailwindcss",
+      "requested": "^4.3.5",
+      "installedName": "tailwindcss",
+      "version": "4.3.5",
+      "license": "MIT",
+      "repository": "https://github.com/tailwindlabs/tailwindcss.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "tsx",
+      "requested": "4.23.15",
+      "installedName": "tsx",
+      "version": "4.23.15",
+      "license": "MIT",
+      "repository": "privatenumber/tsx"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "typescript",
+      "requested": "7.0.2",
+      "installedName": "typescript",
+      "version": "7.0.2",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/microsoft/TypeScript.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "development",
+      "name": "vite",
+      "requested": "7.3.6",
+      "installedName": "vite",
+      "version": "7.3.6",
+      "license": "MIT",
+      "repository": "git+https://github.com/vitejs/vite.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@huggingface/transformers",
+      "requested": "4.3.2",
+      "installedName": "@huggingface/transformers",
+      "version": "4.3.2",
+      "license": "Apache-2.0",
+      "repository": "git+https://github.com/huggingface/transformers.js.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@radix-ui/react-slot",
+      "requested": "^1.5.0",
+      "installedName": "@radix-ui/react-slot",
+      "version": "1.5.0",
+      "license": "MIT",
+      "repository": "git+https://github.com/radix-ui/primitives.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@shikijs/langs",
+      "requested": "4.6.0",
+      "installedName": "@shikijs/langs",
+      "version": "4.6.0",
+      "license": "MIT",
+      "repository": "git+https://github.com/shikijs/shiki.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@shikijs/themes",
+      "requested": "4.6.0",
+      "installedName": "@shikijs/themes",
+      "version": "4.6.0",
+      "license": "MIT",
+      "repository": "git+https://github.com/shikijs/shiki.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@tanstack/react-query",
+      "requested": "^5.108.4",
+      "installedName": "@tanstack/react-query",
+      "version": "5.108.4",
+      "license": "MIT",
+      "repository": "git+https://github.com/TanStack/query.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@tanstack/react-virtual",
+      "requested": "3.15.3",
+      "installedName": "@tanstack/react-virtual",
+      "version": "3.15.3",
+      "license": "MIT",
+      "repository": "git+https://github.com/TanStack/virtual.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@xterm/addon-fit",
+      "requested": "^0.11.0",
+      "installedName": "@xterm/addon-fit",
+      "version": "0.11.0",
+      "license": "MIT",
+      "repository": "https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "@xterm/xterm",
+      "requested": "^6.0.0",
+      "installedName": "@xterm/xterm",
+      "version": "6.0.0",
+      "license": "MIT",
+      "repository": "https://github.com/xtermjs/xterm.js"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "class-variance-authority",
+      "requested": "^0.7.1",
+      "installedName": "class-variance-authority",
+      "version": "0.7.1",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/joe-bell/cva.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "clsx",
+      "requested": "^2.1.1",
+      "installedName": "clsx",
+      "version": "2.1.1",
+      "license": "MIT",
+      "repository": "lukeed/clsx"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "katex",
+      "requested": "0.19.1",
+      "installedName": "katex",
+      "version": "0.19.1",
+      "license": "MIT",
+      "repository": "https://github.com/KaTeX/KaTeX.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "lucide-react",
+      "requested": "^1.86.0",
+      "installedName": "lucide-react",
+      "version": "1.86.0",
+      "license": "ISC",
+      "repository": "https://github.com/lucide-icons/lucide.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "mermaid",
+      "requested": "11.17.2",
+      "installedName": "mermaid",
+      "version": "11.17.2",
+      "license": "MIT",
+      "repository": "https://github.com/mermaid-js/mermaid"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "monaco-editor",
+      "requested": "0.52.2",
+      "installedName": "monaco-editor",
+      "version": "0.52.2",
+      "license": "MIT",
+      "repository": "https://github.com/microsoft/monaco-editor"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "motion",
+      "requested": "15.0.3",
+      "installedName": "motion",
+      "version": "15.0.3",
+      "license": "MIT",
+      "repository": "https://github.com/motiondivision/motion"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "phonemizer",
+      "requested": "1.2.1",
+      "installedName": "phonemizer",
+      "version": "1.2.1",
+      "license": "Apache-2.0",
+      "repository": "git+https://github.com/xenova/phonemizer.js.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "react",
+      "requested": "19.2.8",
+      "installedName": "react",
+      "version": "19.2.8",
+      "license": "MIT",
+      "repository": "https://github.com/react/react.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "react-dom",
+      "requested": "19.2.8",
+      "installedName": "react-dom",
+      "version": "19.2.8",
+      "license": "MIT",
+      "repository": "https://github.com/react/react.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "react-markdown",
+      "requested": "10.1.0",
+      "installedName": "react-markdown",
+      "version": "10.1.0",
+      "license": "MIT",
+      "repository": "remarkjs/react-markdown"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "rehype-katex",
+      "requested": "7.0.1",
+      "installedName": "rehype-katex",
+      "version": "7.0.1",
+      "license": "MIT",
+      "repository": "https://github.com/remarkjs/remark-math/tree/main/packages/rehype-katex"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "remark-gfm",
+      "requested": "4.0.1",
+      "installedName": "remark-gfm",
+      "version": "4.0.1",
+      "license": "MIT",
+      "repository": "remarkjs/remark-gfm"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "remark-math",
+      "requested": "6.0.0",
+      "installedName": "remark-math",
+      "version": "6.0.0",
+      "license": "MIT",
+      "repository": "https://github.com/remarkjs/remark-math/tree/main/packages/remark-math"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "shiki",
+      "requested": "^4.6.0",
+      "installedName": "shiki",
+      "version": "4.6.0",
+      "license": "MIT",
+      "repository": "git+https://github.com/shikijs/shiki.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "tailwind-merge",
+      "requested": "^3.7.3",
+      "installedName": "tailwind-merge",
+      "version": "3.7.3",
+      "license": "MIT",
+      "repository": "https://github.com/dcastil/tailwind-merge.git"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "typebox",
+      "requested": "1.4.7",
+      "installedName": "typebox",
+      "version": "1.4.7",
+      "license": "MIT",
+      "repository": "https://github.com/sinclairzx81/typebox"
+    },
+    {
+      "workspace": "web",
+      "kind": "runtime",
+      "name": "zustand",
+      "requested": "5.1.0",
+      "installedName": "zustand",
+      "version": "5.1.0",
+      "license": "MIT",
+      "repository": "git+https://github.com/pmndrs/zustand.git"
+    }
+  ]
+}

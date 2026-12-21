@@ -1,0 +1,18 @@
+.local-image-edit { display: grid; gap: 0.85rem; padding: 1rem; border: 1px solid var(--border); border-radius: 0.9rem; background: var(--card); color: var(--foreground); }
+.local-image-edit h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.local-image-edit p { margin: 0; font-size: 0.9rem; line-height: 1.5; }
+.local-image-edit form, .local-image-edit fieldset { display: grid; gap: 0.75rem; min-width: 0; }
+.local-image-edit fieldset { padding: 0.85rem; border: 1px solid var(--border); border-radius: 0.65rem; }
+.local-image-edit legend { padding: 0 0.35rem; font-weight: 600; }
+.local-image-edit label { font-size: 0.9rem; font-weight: 600; }
+.local-image-edit textarea, .local-image-edit input[type=number] { width: 100%; min-width: 0; padding: 0.55rem 0.65rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--background); color: var(--foreground); }
+.local-image-edit textarea { resize: vertical; }
+.local-image-edit :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.local-image-edit [aria-invalid=true] { border-color: #b45345; }
+.local-image-edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 0.65rem; }
+.local-image-edit-fields > div { display: grid; align-content: start; gap: 0.35rem; }
+.local-image-edit form > button { justify-self: start; }
+.local-image-edit [role=alert] { color: var(--foreground); font-weight: 600; }
+.local-image-edit-result { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+.local-image-edit img { width: auto; max-width: min(100%, 32rem); max-height: 32rem; border-radius: 0.6rem; }
+.local-image-edit-result a { color: var(--foreground); text-decoration: underline; }

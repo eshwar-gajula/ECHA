@@ -1,0 +1,15 @@
+.artifact-chart { display: grid; gap: 0.85rem; padding: 1rem; border: 1px solid var(--border); border-radius: 0.9rem; background: var(--card); color: var(--foreground); }
+.artifact-chart h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.artifact-chart p { margin: 0; font-size: 0.9rem; line-height: 1.5; }
+.artifact-chart form, .artifact-chart fieldset, .artifact-chart label { display: grid; gap: 0.65rem; min-width: 0; }
+.artifact-chart fieldset { padding: 0.85rem; border: 1px solid var(--border); border-radius: 0.65rem; }
+.artifact-chart legend { padding: 0 0.35rem; font-weight: 600; }
+.artifact-chart label { gap: 0.3rem; font-size: 0.9rem; font-weight: 600; }
+.artifact-chart input, .artifact-chart select { width: 100%; min-width: 0; padding: 0.5rem 0.65rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--background); color: var(--foreground); }
+.artifact-chart :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.artifact-chart-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.65rem; align-items: end; }
+.artifact-chart form > button, .artifact-chart fieldset > button { justify-self: start; }
+.artifact-chart-preview { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+.artifact-chart-preview img { width: 100%; max-width: 60rem; height: auto; border: 1px solid var(--border); border-radius: 0.6rem; }
+.artifact-chart-preview a { color: var(--foreground); text-decoration: underline; }
+.artifact-chart [role=alert] { font-weight: 600; }

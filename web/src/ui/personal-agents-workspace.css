@@ -1,0 +1,119 @@
+.personal-agents-workspace { width: min(100%, 1180px); min-height: 100%; margin: 0 auto; padding: clamp(22px, 3.6vw, 46px); color: #29392e; }
+.personal-agents-header { display: flex; align-items: center; gap: 17px; margin-bottom: 22px; }
+.personal-agents-title-mark { display: grid; place-items: center; width: 52px; height: 52px; flex: 0 0 auto; border: 1px solid #d8e6d8; border-radius: 16px; background: #edf5eb; color: #296b43; }
+.personal-agents-title-mark svg { width: 25px; height: 25px; }
+.personal-agents-header > div:nth-child(2) { min-width: 0; flex: 1; }
+.personal-agents-eyebrow { margin: 0; color: #78877b; font-size: 9px; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
+.personal-agents-header h1 { margin: 5px 0 4px; color: #183c2b; font-family: 'Space Grotesk', 'Segoe UI', sans-serif; font-size: clamp(29px, 3.4vw, 40px); letter-spacing: -.055em; line-height: 1.08; }
+.personal-agents-header p:not(.personal-agents-eyebrow) { max-width: 70ch; margin: 0; color: #697b6c; font-size: 13px; line-height: 1.55; }
+.personal-agents-total { display: grid; justify-items: center; gap: 1px; min-width: 72px; padding: 8px 13px; border: 1px solid #dfe9dc; border-radius: 12px; background: #fff; color: #738074; font-size: 10px; }
+.personal-agents-total strong { color: #21613b; font-family: 'Space Grotesk', sans-serif; font-size: 23px; line-height: 1.1; }
+.personal-agents-layout { display: grid; grid-template-columns: minmax(280px, .88fr) minmax(350px, 1.12fr); align-items: start; gap: 15px; }
+.personal-agents-column { display: grid; align-content: start; gap: 14px; min-width: 0; }
+.personal-agents-panel { min-width: 0; padding: 19px; border: 1px solid #e0e8dd; border-radius: 15px; background: #fff; box-shadow: 0 7px 24px #233e2908; }
+.personal-agents-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+.personal-agents-panel-heading h2 { margin: 4px 0 0; color: #294a34; font-size: 16px; letter-spacing: -.025em; }
+.personal-agents-panel-heading > svg { width: 17px; color: #6e8b74; }
+.personal-agents-count { padding: 5px 9px; border: 1px solid #e1e9df; border-radius: 999px; background: #f8faf6; color: #657468; font-size: 10px; white-space: nowrap; }
+.personal-agent-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.personal-agent-card { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px; border: 1px solid #e4ebe1; border-radius: 11px; background: #fff; color: inherit; text-align: left; cursor: pointer; }
+.personal-agent-card:hover { border-color: #bed2bb; background: #f9fcf7; }
+.personal-agent-card.selected { border-color: #aac7ac; background: #f0f6ee; box-shadow: inset 3px 0 #418158; }
+.personal-agent-avatar { display: grid; place-items: center; width: 31px; height: 31px; flex: 0 0 auto; border-radius: 10px; background: #eaf2e8; color: #38734b; }
+.personal-agent-avatar svg { width: 16px; height: 16px; }
+.personal-agent-avatar.paused, .personal-agent-avatar.archived { background: #f0f1ee; color: #738076; }
+.personal-agent-card-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.personal-agent-card-copy strong { color: #304a36; font-size: 12px; }
+.personal-agent-card-copy small { display: -webkit-box; overflow: hidden; color: #708073; font-size: 10px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.personal-agent-state { justify-self: start; padding: 3px 7px; border-radius: 999px; background: #eaf4e8; color: #347145; font-size: 9px; font-weight: 800; text-transform: capitalize; }
+.personal-agent-state.paused { background: #fbf3df; color: #755e29; }
+.personal-agent-state.archived { background: #f0f1ee; color: #707b71; }
+.personal-agent-form { display: grid; gap: 7px; }
+.personal-agent-form label, .personal-agent-task-form label { margin-top: 4px; color: #3c5342; font-size: 10px; font-weight: 750; }
+.personal-agent-form label span { margin-left: 5px; color: #88948a; font-size: 9px; font-weight: 500; }
+.personal-agent-form textarea, .personal-agent-form select, .personal-agent-task-form textarea { width: 100%; min-height: 40px; border: 1px solid #d6e0d3; border-radius: 8px; background: #fff; padding: 8px 10px; color: #2d4033; font: inherit; font-size: 11px; line-height: 1.5; }
+.personal-agent-form textarea, .personal-agent-task-form textarea { min-height: 62px; resize: vertical; }
+.personal-agent-form :is(textarea, select, input):disabled, .personal-agent-task-form textarea:disabled { background: #f5f6f3; color: #7b877d; cursor: not-allowed; }
+.personal-agent-privacy-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: #718074; font-size: 9px; line-height: 1.5; }
+.personal-agent-privacy-note svg { width: 14px; height: 14px; flex: 0 0 auto; color: #36744a; }
+.personal-agents-panel .personal-agent-form > button { justify-self: start; margin-top: 5px; }
+.personal-agent-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 13px; padding-top: 11px; border-top: 1px solid #edf1eb; }
+.personal-agent-controls > p { flex: 1 0 100%; margin: 2px 0 0; color: #879288; font-size: 9px; }
+.personal-agent-controls svg { width: 14px; height: 14px; }
+.personal-agent-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; width: 100%; padding: 9px; border: 1px solid #ead8ce; border-radius: 9px; background: #fff9f6; }
+.personal-agent-confirm span { flex: 1 1 100%; color: #67483a; font-size: 10px; }
+.personal-agent-task-intro { margin: -3px 0 12px; color: #718074; font-size: 10px; line-height: 1.55; }
+.personal-agent-daemon-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 15px; padding: 17px 19px; border: 1px solid #dce8d9; border-radius: 14px; background: linear-gradient(115deg, #f1f7ee, #fff 72%); }
+.personal-agent-daemon-panel > div:first-child { min-width: min(100%, 360px); flex: 1 1 420px; }
+.personal-agent-daemon-panel h2 { margin: 4px 0 5px; color: #294a34; font-size: 15px; letter-spacing: -.025em; }
+.personal-agent-daemon-panel p:not(.personal-agents-eyebrow) { max-width: 78ch; margin: 0; color: #6c7c6e; font-size: 10px; line-height: 1.55; }
+.personal-agent-daemon-controls { display: grid; justify-items: end; gap: 6px; min-width: 180px; }
+.personal-agent-daemon-controls label, .personal-agent-task-background { display: flex; align-items: center; gap: 8px; color: #365540; font-size: 10px; font-weight: 750; cursor: pointer; }
+.personal-agent-daemon-controls input, .personal-agent-task-background input { width: 16px; height: 16px; accent-color: #39744b; }
+.personal-agent-daemon-state { color: #6d7c6f; font-size: 9px; line-height: 1.5; text-align: right; }
+.personal-agent-daemon-error { flex: 1 0 100%; padding-top: 8px; border-top: 1px solid #e8eee5; color: #8a3f32 !important; }
+.personal-agent-task-background { justify-self: start; max-width: 100%; color: #526b58; font-weight: 600; line-height: 1.5; }
+.personal-agent-task-background input:disabled, .personal-agent-daemon-controls input:disabled { cursor: not-allowed; }
+.personal-agent-task-form { display: grid; gap: 7px; margin-bottom: 12px; padding: 12px; border: 1px solid #e2e9df; border-radius: 11px; background: #fafcf9; }
+.personal-agent-task-form > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.personal-agent-task-form small { flex: 1 1 180px; color: #778478; font-size: 9px; line-height: 1.45; }
+.personal-agent-task-form > div button { min-height: 34px; font-size: 11px; }
+.personal-agent-schedule-form, .personal-agent-trigger-form { margin-top: 12px; }
+.personal-agent-schedule-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.personal-agent-trigger-fields { grid-template-columns: minmax(0, 1fr); }
+.personal-agent-quiet-hours-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.personal-agent-schedule-fields > div { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.personal-agent-schedule-fields input, .personal-agent-schedule-fields select,
+.personal-agent-schedule-form > div select { min-width: 0; min-height: 39px; border: 1px solid #d6e0d3; border-radius: 8px; background: #fff; padding: 8px 10px; color: #2d4033; font: inherit; font-size: 11px; }
+.personal-agent-weekdays { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 9px; border: 1px solid #e2e9df; border-radius: 9px; background: #fff; }
+.personal-agent-weekdays legend { padding: 0 4px; color: #3c5342; font-size: 10px; font-weight: 750; }
+.personal-agent-weekday-options { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.personal-agent-weekday-options label { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: 40px; margin: 0; padding: 4px; border: 1px solid #dfe8dc; border-radius: 7px; background: #fafcf9; color: #455d49; font-size: 10px; font-weight: 700; cursor: pointer; }
+.personal-agent-weekday-options label:has(input:checked) { border-color: #76a282; background: #edf5eb; color: #245d36; }
+.personal-agent-weekday-options input { width: 14px; height: 14px; flex: 0 0 auto; margin: 0; accent-color: #39744b; }
+.personal-agent-weekday-options input:focus-visible { outline: 2px solid #39744b; outline-offset: 2px; }
+.personal-agent-weekdays small { color: #8a3f32; font-size: 10px; }
+.personal-agent-schedule-recurrence { color: #416d4b !important; font-weight: 750; }
+.personal-agent-schedule-note { margin: 0; color: #748275; font-size: 9px; line-height: 1.5; }
+.personal-agent-schedule-consent { margin: 2px 0; padding: 9px; border: 1px solid #e2e9df; border-radius: 9px; background: #fff; }
+.personal-agent-schedule-consent input { width: 16px; height: 16px; flex: 0 0 auto; accent-color: #39744b; }
+.personal-agent-schedule-consent input:disabled { cursor: not-allowed; }
+.personal-agent-schedule-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.personal-agent-schedule-card { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #e4ebe1; border-radius: 11px; background: #fff; }
+.personal-agent-schedule-card h3 { margin: 0; color: #344b39; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.personal-agent-schedule-card p { margin: 0; color: #6d7b70; font-size: 10px; line-height: 1.5; }
+.personal-agent-schedule-card button { justify-self: start; min-height: 34px; font-size: 10px; }
+.personal-agent-schedule-state { padding: 3px 7px; border-radius: 999px; background: #eef3eb; color: #58715b; font-size: 9px; font-weight: 800; }
+.personal-agent-schedule-state.scheduled { background: #eaf4e8; color: #347145; }
+.personal-agent-schedule-state.skipped { background: #fbf3df; color: #755e29; }
+.personal-agent-schedule-state.disabled { background: #f0f1ee; color: #707b71; }
+.personal-agent-schedule-state.promoted { background: #e6f1eb; color: #286542; }
+.personal-agent-task-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.personal-agent-task-card { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #e4ebe1; border-radius: 11px; background: #fff; }
+.personal-agent-task-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.personal-agent-task-meta time { color: #879288; font-size: 9px; }
+.personal-agent-task-state { padding: 3px 7px; border-radius: 999px; background: #eef3eb; color: #58715b; font-size: 9px; font-weight: 800; text-transform: capitalize; }
+.personal-agent-task-state.running, .personal-agent-task-state.recovering { background: #e6f1eb; color: #286542; }
+.personal-agent-task-state.waiting, .personal-agent-task-state.verifying, .personal-agent-task-state.blocked { background: #fbf3df; color: #755e29; }
+.personal-agent-task-state.failed { background: #fdf0ed; color: #8a3f32; }
+.personal-agent-task-card h3 { margin: 0; color: #344b39; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.personal-agent-task-card p { margin: 0; color: #6d7b70; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.personal-agent-profile-note, .personal-agent-context { margin: 0; padding: 10px 11px; border-radius: 9px; background: #f5f8f3; color: #647566; font-size: 10px; line-height: 1.55; }
+.personal-agent-context summary { color: #405a46; cursor: pointer; font-weight: 700; }
+.personal-agent-context dl { display: grid; grid-template-columns: minmax(90px, .35fr) minmax(0, 1fr); gap: 4px 10px; margin: 9px 0 0; }
+.personal-agent-context dt { color: #778478; font-weight: 700; }
+.personal-agent-context dd { min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.personal-agent-task-card button { justify-self: start; min-height: 34px; font-size: 10px; }
+.personal-agents-empty, .personal-agents-notice { margin: 0; padding: 13px; border-radius: 9px; background: #f7f9f5; color: #718074; font-size: 10px; line-height: 1.55; }
+.personal-agents-empty-profile { display: grid; justify-items: start; align-content: center; min-height: 260px; }
+.personal-agent-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 16px; border-radius: 14px; background: #edf5eb; color: #35734a; }
+.personal-agent-empty-icon svg { width: 24px; }
+.personal-agents-empty-profile h2 { margin: 8px 0; color: #264932; font-size: 19px; letter-spacing: -.03em; }
+.personal-agents-empty-profile > p:last-child { max-width: 46ch; margin: 0; color: #708073; font-size: 11px; line-height: 1.6; }
+.personal-agents-alert, .personal-agents-status { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 0 13px; padding: 10px 12px; border-radius: 9px; font-size: 10px; line-height: 1.5; }
+.personal-agents-alert { border: 1px solid #f0d8d2; background: #fff5f2; color: #8a3f32; }
+.personal-agents-status { border: 1px solid #d7e7d5; background: #f3f9f1; color: #336344; }
+.personal-agents-workspace :is(button, input, textarea, select):focus-visible { outline: 3px solid #79aa8d; outline-offset: 2px; }
+@media (max-width: 850px) { .personal-agents-layout { grid-template-columns: 1fr; } }
+@media (max-width: 540px) { .personal-agents-workspace { padding: 19px 14px 27px; } .personal-agents-header { align-items: flex-start; gap: 11px; } .personal-agents-title-mark { width: 43px; height: 43px; border-radius: 13px; } .personal-agents-header h1 { font-size: 30px; } .personal-agents-header p:not(.personal-agents-eyebrow) { font-size: 11px; } .personal-agents-total { min-width: 55px; padding: 6px 8px; } .personal-agents-total strong { font-size: 19px; } .personal-agents-panel, .personal-agent-daemon-panel { padding: 15px; } .personal-agent-daemon-controls { justify-items: start; } .personal-agent-daemon-state { text-align: left; } }
+@media (max-width: 480px) { .personal-agent-schedule-fields { grid-template-columns: 1fr; } .personal-agent-task-meta { align-items: flex-start; flex-direction: column; } }

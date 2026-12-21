@@ -1,0 +1,76 @@
+.generative-ui { display: grid; gap: 12px; min-width: 0; margin: 14px 0; color: #2d4033; }
+.generative-ui > * { min-width: 0; }
+.generative-ui h3 { margin: 0 0 8px; color: #30483a; font-size: 13px; font-weight: 700; line-height: 1.4; }
+.generative-ui-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.generative-ui-card, .generative-ui-section, .generative-ui-form, .generative-ui-calculator, .generative-ui-preview, .generative-ui-chart, .generative-ui-progress {
+  min-width: 0; padding: 14px; border: 1px solid #dfe7dc; border-radius: 10px; background: #fbfdf9;
+}
+.generative-ui-card p { margin: 0; color: #526557; white-space: pre-wrap; overflow-wrap: anywhere; }
+.generative-ui-table-wrap { max-width: 100%; overflow: auto; border: 1px solid #e2e8df; border-radius: 8px; background: #fff; }
+.generative-ui-table-wrap:focus-visible { outline: 3px solid #79aa8d; outline-offset: 2px; }
+.generative-ui-table-wrap table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
+.generative-ui-table-wrap th, .generative-ui-table-wrap td { padding: 8px 10px; border-bottom: 1px solid #e5ebe3; vertical-align: top; overflow-wrap: anywhere; }
+.generative-ui-table-wrap th { background: #f0f5ef; color: #3e5846; font-weight: 700; }
+.generative-ui-table-wrap tbody tr:last-child > * { border-bottom: 0; }
+.generative-ui-chart-scroll { max-width: 100%; overflow-x: auto; }
+.generative-ui-chart-scroll:focus-visible { outline: 3px solid #79aa8d; outline-offset: 2px; }
+.generative-ui-chart svg { display: block; width: 100%; height: auto; color: #526557; }
+.generative-ui-chart-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 0; padding: 0; list-style: none; color: #526557; font-size: 11px; }
+.generative-ui-chart-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.generative-ui-chart-legend span { width: 9px; height: 9px; border-radius: 2px; background: #286342; }
+.generative-ui-chart-legend span[data-series="1"] { background: #4569a5; }
+.generative-ui-chart-legend span[data-series="2"] { background: #a45d26; }
+.generative-ui-chart-legend span[data-series="3"] { background: #7955a1; }
+.generative-ui-diagram-nodes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.generative-ui-diagram-nodes li { display: inline-flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #dfe7dc; border-radius: 8px; background: #fff; font-weight: 600; }
+.generative-ui-diagram-nodes li > span { display: grid; width: 20px; height: 20px; place-items: center; border-radius: 50%; background: #e9f2e8; color: #17432f; font-size: 10px; }
+.generative-ui-diagram-edges { display: grid; gap: 5px; margin: 10px 0 0; padding-left: 18px; color: #526557; }
+.generative-ui-diagram-edges li small { display: block; color: #697b6c; }
+.generative-ui-progress-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 8px; color: #405a47; font-size: 12px; }
+.generative-ui-progress progress { width: 100%; height: 10px; accent-color: #286342; }
+.generative-ui-form { display: grid; gap: 10px; }
+.generative-ui-field { display: grid; gap: 5px; min-width: 0; }
+.generative-ui-field > label, .generative-ui-checkbox label { color: #405a47; font-size: 11px; font-weight: 700; }
+.generative-ui-field input:not([type="checkbox"]):not([type="range"]), .generative-ui-field select, .generative-ui-calculator input {
+  width: 100%; min-height: 38px; border: 1px solid #cfddcf; border-radius: 8px; padding: 8px 10px; background: #fff; color: #26372b; font: inherit; font-size: 12px;
+}
+.generative-ui-field input[type="checkbox"] { width: 18px; height: 18px; accent-color: #17432f; }
+.generative-ui-checkbox > div { display: flex; align-items: flex-start; gap: 9px; }
+.generative-ui-checkbox label { cursor: pointer; line-height: 1.5; }
+.generative-ui-slider { display: flex; align-items: center; gap: 12px; }
+.generative-ui-slider input { width: 100%; accent-color: #286342; }
+.generative-ui-slider output { min-width: 4ch; color: #405a47; font-variant-numeric: tabular-nums; }
+.generative-ui-primary-button, .generative-ui-secondary-button, .generative-ui-html-app-launch { min-height: 38px; width: fit-content; max-width: 100%; padding: 8px 12px; border: 1px solid #17432f; border-radius: 8px; background: #17432f; color: #fff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.generative-ui-primary-button:hover, .generative-ui-html-app-launch:not(:disabled):hover { background: #235c41; }
+.generative-ui-html-app-launch:disabled { border-color: #aab8aa; background: #e8eee7; color: #59675a; cursor: not-allowed; }
+.generative-ui-html-app-close { min-height: 34px; width: fit-content; max-width: 100%; padding: 6px 10px; border: 1px solid #d5ddd4; border-radius: 8px; background: #fff; color: #415548; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.generative-ui-secondary-button { border-color: #d5ddd4; background: #fff; color: #415548; }
+.generative-ui-secondary-button:hover { background: #f0f5ef; }
+.generative-ui-primary-button:focus-visible, .generative-ui-secondary-button:focus-visible, .generative-ui-html-app-launch:focus-visible, .generative-ui-html-app-close:focus-visible, .generative-ui-field :focus-visible, .generative-ui-calculator input:focus-visible {
+  outline: 3px solid #79aa8d; outline-offset: 2px;
+}
+.generative-ui-preview > p { margin: 0 0 7px; color: #697b6c; font-size: 10px; }
+.generative-ui-preview pre { max-height: 320px; overflow: auto; margin: 0; padding: 10px; border-radius: 7px; background: #f0f5ef; color: #34473a; font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.generative-ui-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.generative-ui-gallery li { min-width: 0; padding: 10px; border: 1px solid #e1e8de; border-radius: 8px; background: #fff; }
+.generative-ui-gallery strong { color: #405a47; font-size: 12px; }
+.generative-ui-gallery p { margin: 5px 0 0; color: #697b6c; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.generative-ui-calculator-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 8px; margin-bottom: 10px; }
+.generative-ui-calculator-operation { padding-bottom: 10px; color: #526557; font-size: 16px; font-weight: 700; }
+.generative-ui-calculator-result { min-height: 20px; margin: 8px 0 0; color: #405a47; font-weight: 600; font-variant-numeric: tabular-nums; }
+.generative-ui-button-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.generative-ui-html-app { min-width: 0; overflow: hidden; padding: 14px; border: 1px solid #dfe7dc; border-radius: 10px; background: #fbfdf9; }
+.generative-ui-html-app h3 { margin: 0 0 4px; }
+.generative-ui-html-app-description { margin: 0 0 10px; color: #697b6c; font-size: 11px; line-height: 1.5; }
+.generative-ui-html-app iframe { display: block; width: 100%; max-width: 100%; border: 1px solid #dce5dc; border-radius: 8px; background: #fff; color-scheme: light dark; }
+.generative-ui-html-app iframe:focus-visible { outline: 3px solid #79aa8d; outline-offset: 2px; }
+.generative-ui-status { margin: 0; color: #405a47; font-size: 11px; }
+.generative-ui-error { margin: 0; color: #8a2f21; font-size: 11px; }
+.generative-ui-fallback { margin: 12px 0; padding: 10px; border: 1px solid #e4d4ad; border-radius: 8px; background: #fffaf0; color: #654f25; }
+.generative-ui-fallback p { margin: 0 0 8px; font-size: 11px; }
+.generative-ui-fallback pre { max-height: 280px; overflow: auto; margin: 0; padding: 8px; border-radius: 6px; background: #f7f4ee; color: #364238; font: 10px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .generative-ui-card, .generative-ui-section, .generative-ui-form, .generative-ui-calculator, .generative-ui-preview, .generative-ui-chart, .generative-ui-progress, .generative-ui-html-app { padding: 11px; }
+  .generative-ui-calculator-fields { grid-template-columns: 1fr; }
+  .generative-ui-calculator-operation { padding: 0; }
+}

@@ -1,0 +1,106 @@
+import { validateResearchUrl } from './remote-research-source.js';
+import { containsLikelySecretContent } from './workspace-policy.js';
+import type { Privacy } from './models.js';
+
+const MAX_RESPONSE_BYTES = 512_000;
+const TIMEOUT_MS = 12_000;
+export type ResearchSearchResult = {
+  url: string; title: string; snippet: string; engines: string[]; publishedAt: string | null;
+};
+export type SearxResearchOptions = {
+  /** Trusted administrator configuration, never supplied by a search request. */
+  origin?: string;
+  projectPrivacy: (projectId: string) => Privacy | undefined;
+  fetch?: typeof fetch;
+};
+
+/** Only literal loopback origins are accepted. No DNS, URL credentials or custom paths. */
+export function searxngOrigin(value: string | undefined): string | undefined {
+  if (!value || !/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?\/?$/u.test(value)) return undefined;
+  let url: URL;
+  try { url = new URL(value); } catch { return undefined; }
+  if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) return undefined;
+  return url.origin;
+}
+
+async function boundedJson(response: Response): Promise<unknown> {
+  if (!response.ok || !/^application\/json(?:\s*;|$)/iu.test(response.headers.get('content-type') ?? '') || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('RESEARCH_SEARCH_UNAVAILABLE');
+  }
+  const declared = response.headers.get('content-length');
+  if (declared && (!/^\d+$/u.test(declared) || Number(declared) > MAX_RESPONSE_BYTES)) {
+    await response.body.cancel().catch(() => {});
+    throw new Error('RESEARCH_SEARCH_LIMIT');
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new Error('RESEARCH_SEARCH_LIMIT');
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
+  catch { throw new Error('RESEARCH_SEARCH_UNAVAILABLE'); }
+}
+
+/** Search is an external disclosure: SearXNG may forward the query to its configured engines. */
+export async function searchSearxng(projectId: string, query: string, consent: boolean,
+  options: SearxResearchOptions, callerSignal?: AbortSignal): Promise<ResearchSearchResult[]> {
+  if (consent !== true) throw new Error('RESEARCH_SEARCH_CONSENT_REQUIRED');
+  if (!/^[A-Za-z0-9_-]{1,128}$/u.test(projectId) || options.projectPrivacy(projectId) !== 'cloud-assisted') {
+    throw new Error('RESEARCH_PRIVACY_DENIED');
+  }
+  if (typeof query !== 'string' || !query.trim() || query.length > 300 ||
+      /[\u0000-\u001f\u007f]/u.test(query) || containsLikelySecretContent(query)) {
+    throw new Error('RESEARCH_SEARCH_QUERY_INVALID');
+  }
+  const origin = searxngOrigin(options.origin);
+  if (!origin) throw new Error('RESEARCH_SEARCH_NOT_CONFIGURED');
+  const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+  signal.throwIfAborted();
+  let data: unknown;
+  try {
+    const response = await (options.fetch ?? fetch)(new URL('/search', origin), {
+      method: 'POST', redirect: 'error', credentials: 'omit', signal,
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams({ q: query.trim(), format: 'json', safesearch: '1' })
+    });
+    data = await boundedJson(response);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof Error && error.message === 'RESEARCH_SEARCH_LIMIT') throw error;
+    throw new Error('RESEARCH_SEARCH_UNAVAILABLE');
+  }
+  signal.throwIfAborted();
+  if (options.projectPrivacy(projectId) !== 'cloud-assisted') throw new Error('RESEARCH_PRIVACY_DENIED');
+  if (!data || typeof data !== 'object' || !('results' in data) || !Array.isArray(data.results)) {
+    throw new Error('RESEARCH_SEARCH_UNAVAILABLE');
+  }
+  const results: ResearchSearchResult[] = [];
+  const seen = new Set<string>();
+  for (const item of data.results.slice(0, 50)) {
+    if (!item || typeof item !== 'object' || typeof item.url !== 'string' || typeof item.title !== 'string') continue;
+    let url: string;
+    try { url = validateResearchUrl(item.url).toString(); } catch { continue; }
+    const title = item.title.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 200);
+    const snippet = typeof item.content === 'string' ? item.content.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 1000) : '';
+    if (!title || seen.has(url) || containsLikelySecretContent(title) || containsLikelySecretContent(snippet)) continue;
+    const engines = Array.isArray(item.engines) ? item.engines.filter((e: unknown): e is string =>
+      typeof e === 'string' && /^[a-zA-Z0-9 _-]{1,64}$/u.test(e)).slice(0, 8) : [];
+    const date = typeof item.publishedDate === 'string' ? Date.parse(item.publishedDate) : NaN;
+    results.push({ url, title, snippet, engines, publishedAt: Number.isFinite(date) && date <= Date.now() ? new Date(date).toISOString() : null });
+    seen.add(url);
+    if (results.length === 10) break;
+  }
+  return results;
+}

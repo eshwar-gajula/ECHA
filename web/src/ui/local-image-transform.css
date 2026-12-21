@@ -1,0 +1,47 @@
+.artifact-image-tools { display: grid; gap: .75rem; margin-block: 1rem; }
+.artifact-image-tools > summary { cursor: pointer; font-weight: 600; padding: .65rem .25rem; }
+.artifact-image-tools > summary:focus-visible { outline: 2px solid var(--ring, #52765e); outline-offset: 2px; }
+.local-image-transform {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--border, #d8ded8);
+  border-radius: 1rem;
+  background: var(--card, #fff);
+  color: var(--foreground, #222);
+}
+.local-image-transform header { display: flex; gap: .8rem; align-items: flex-start; }
+.local-image-transform header > svg { width: 1.25rem; height: 1.25rem; flex: none; }
+.local-image-transform h2 { font-size: 1.15rem; font-weight: 650; }
+.local-image-transform p, .local-image-transform small { font-size: .875rem; line-height: 1.5; }
+.local-image-transform fieldset { display: grid; gap: .8rem; min-width: 0; }
+.local-image-transform legend { font-weight: 600; margin-bottom: .5rem; }
+.local-image-transform label:not(.local-image-consent) { display: grid; gap: .35rem; font-size: .875rem; font-weight: 550; }
+.local-image-transform input:not([type=checkbox]), .local-image-transform select {
+  min-width: 0;
+  padding: .5rem;
+  border: 1px solid var(--border, #c7d1c7);
+  border-radius: .5rem;
+  background: var(--background, #fff);
+  color: inherit;
+}
+.local-image-transform :is(input, select, a, button):focus-visible { outline: 2px solid var(--ring, #52765e); outline-offset: 2px; }
+.local-image-dimensions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: .8rem; }
+.local-image-consent, .local-image-progress, .local-image-result a { display: flex; align-items: center; gap: .5rem; }
+.local-image-consent { font-size: .875rem; }
+.local-image-transform .local-image-error { color: #a1312b; }
+.local-image-result { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
+.local-image-result a { text-decoration: underline; text-underline-offset: .2em; }
+.local-image-result svg, .local-image-progress svg { width: 1rem; height: 1rem; }
+.local-image-name { overflow-wrap: anywhere; }
+.local-image-input-preview {
+  display: block;
+  max-width: min(100%, 24rem);
+  max-height: 12rem;
+  object-fit: contain;
+  object-position: left;
+  border: 1px solid var(--border, #c7d1c7);
+  border-radius: .5rem;
+}
+.local-image-comparison-result { display: grid; gap: .5rem; }
+.local-image-comparison-result img { max-width: 100%; max-height: 24rem; object-fit: contain; }

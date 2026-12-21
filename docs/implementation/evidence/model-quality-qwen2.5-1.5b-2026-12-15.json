@@ -1,0 +1,60 @@
+{
+  "command": "pnpm exec tsx scripts/evaluate-model-quality-local.ts --run-local-evaluation --model qwen2.5:1.5b --endpoint http://127.0.0.1:11411 --timeout-ms 45000",
+  "report": {
+    "schemaVersion": 1,
+    "datasetVersion": "1.0.0",
+    "datasetSha256": "98c5d7959858a886e17856f3b25829b0dfdbb1fbfcd7f20dca8cb4c4470ffe13",
+    "evidence": "live-local-ollama",
+    "accuracy": 1,
+    "results": [
+      {
+        "id": "literal",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 1288.2124000000003
+      },
+      {
+        "id": "arithmetic",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 557.7906000000005
+      },
+      {
+        "id": "structured",
+        "kind": "structured",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 553.3303000000005
+      },
+      {
+        "id": "tool-arguments",
+        "kind": "tool",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 692.9314999999988
+      }
+    ],
+    "retrieval": [
+      {
+        "id": "single-fact",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      },
+      {
+        "id": "multiple-facets",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      }
+    ],
+    "retrievalEvidence": "synthetic-local-index"
+  },
+  "settings": {
+    "temperature": 0,
+    "seed": 42,
+    "maxOutputTokens": 256
+  }
+}

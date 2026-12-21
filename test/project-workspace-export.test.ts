@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { Hono } from 'hono';
+import { Store } from '../src/storage.js';
+import { exportProjectWorkspace } from '../src/project-workspace-export.js';
+import { createProjectWorkspaceExportApi } from '../src/project-workspace-export-api.js';
+import { createApi } from '../src/api.js';
+import { Harness } from '../src/harness.js';
+import { ModelRegistry } from '../src/models.js';
+import { Value } from 'typebox/value';
+
+test('workspace metadata export selects scope without message, artifact or profile bodies', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-workspace-export-'));
+  const store = new Store(join(dir, 'test.db'));
+  try {
+    const project = store.createProject('Project'), other = store.createProject('Other');
+    store.setProjectInstructions(project.id, 0, 'PRIVATE INSTRUCTION BODY');
+    const chat = store.createConversation(project.id, 'Public title');
+    const temp = store.createConversation(project.id, 'Temporary title', undefined, true);
+    const foreign = store.createConversation(other.id, 'Foreign title');
+    const message = store.addMessage(project.id, chat.id, 'assistant', 'PRIVATE ARTIFACT BODY', 'source');
+    store.addMessage(project.id, temp.id, 'user', 'PRIVATE TEMP BODY');
+    store.addMessage(other.id, foreign.id, 'user', 'PRIVATE FOREIGN BODY');
+    store.createProjectArtifactFromMessage(project.id, chat.id, message.id, 'save');
+    store.createPersonalAgent(project.id, { name: 'Helper', goal: 'PRIVATE GOAL', personality: 'PRIVATE PERSONALITY', instructions: 'PRIVATE AGENT BODY' });
+    store.createPersonalAgent(other.id, { name: 'Foreign agent', goal: 'Foreign goal' });
+    const result = exportProjectWorkspace(store, project.id, { sections: ['instructions', 'conversations', 'artifacts', 'personalAgents'] })!;
+    assert.deepEqual(result.instructions, { configured: true, revision: 1, updatedAt: result.instructions?.updatedAt });
+    assert.equal(result.conversations?.length, 1);
+    assert.equal(result.conversations?.[0]?.messageCount, 1);
+    assert.equal(result.artifacts?.length, 1);
+    assert.equal(result.personalAgents?.length, 1);
+    assert.equal(result.personalAgents?.[0]?.hasInstructions, true);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE|Temporary title|Foreign title|Foreign agent/u);
+    const selection = exportProjectWorkspace(store, project.id, { sections: ['conversations'] })!;
+    assert.equal(selection.instructions, undefined);
+    assert.equal(selection.artifacts, undefined);
+    assert.equal(selection.personalAgents, undefined);
+    assert.equal(exportProjectWorkspace(store, 'missing', { sections: ['instructions'] }), undefined);
+    assert.throws(() => exportProjectWorkspace(store, project.id, { sections: ['conversations', 'conversations'] }), /INVALID_WORKSPACE_EXPORT_SCOPE/u);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('workspace export endpoint is bounded, strict, redacts known secrets and mounts behind authentication', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-workspace-export-api-'));
+  const store = new Store(join(dir, 'test.db'));
+  try {
+    const secret = 'fixture-known-secret-12345678';
+    const project = store.createProject(`Project ${secret}`);
+    store.createConversation(project.id, `Title ${secret}`);
+    const app = new Hono();
+    app.use('/v1/*', async (c, next) => { if (c.req.header('authorization') !== 'Bearer test') return c.json({}, 401); await next(); });
+    app.route('/', createProjectWorkspaceExportApi(store, [secret]));
+    const path = `/v1/projects/${project.id}/workspace/export`;
+    const post = (body: string, authorized = true) => ({ method: 'POST', headers: { 'content-type': 'application/json', ...(authorized ? { authorization: 'Bearer test' } : {}) }, body });
+    assert.equal((await app.request(path, post('{}', false))).status, 401);
+    assert.equal((await app.request(path, post('{'))).status, 400);
+    assert.equal((await app.request(path, post(JSON.stringify({ sections: ['messages'] })))).status, 400);
+    assert.equal((await app.request(path, post('x'.repeat(4097)))).status, 413);
+    assert.equal((await app.request(path + '?all=true', post('{}'))).status, 400);
+    assert.equal((await app.request(path.replace(project.id, 'missing'), post('{"sections":["instructions"]}'))).status, 404);
+    const response = await app.request(path, post('{"sections":["conversations"]}'));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    const json = await response.text();
+    assert.ok(!json.includes(secret)); assert.match(json, /\[REDACTED\]/u);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('workspace export reports truncation instead of silently omitting older conversations', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'echa-workspace-export-limit-'));
+  const store = new Store(join(dir, 'test.db'));
+  try {
+    const project = store.createProject('Bounded project');
+    const insert = store.db.prepare('INSERT INTO conversations(id,project_id,title,created_at) VALUES(?,?,?,?)');
+    for (let i = 0; i < 501; i++) insert.run(`conversation-${String(i).padStart(4, '0')}`, project.id, `Chat ${i}`, '2026-01-01T00:00:00.000Z');
+    const result = exportProjectWorkspace(store, project.id, { sections: ['conversations'] })!;
+    assert.equal(result.conversations?.length, 500);
+    assert.equal(result.truncated.conversations, true);
+    assert.equal(result.truncated.artifacts, undefined);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('gateway publishes and enforces the authenticated workspace export contract', async () => {
+  const store = new Store(':memory:');
+  const token = 'workspace-contract-test-token-32-characters';
+  const models = new ModelRegistry([]);
+  const app = createApi(store, token, models, undefined, new Harness(store, models));
+  const project = store.createProject('Workspace');
+  const conversation = store.createConversation(project.id, 'Conversation');
+  const message = store.addMessage(project.id, conversation.id, 'assistant', '# Saved artifact', 'source');
+  store.createProjectArtifactFromMessage(project.id, conversation.id, message.id, 'save');
+  store.createPersonalAgent(project.id, { name: 'Helper', goal: 'Private goal', personality: 'Private personality', instructions: 'Private instructions' });
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const path = `/v1/projects/${project.id}/workspace/export`;
+  const request = { method: 'POST', headers, body: JSON.stringify({ sections: ['instructions', 'conversations', 'artifacts', 'personalAgents'] }) };
+  try {
+    assert.equal((await app.request(path, { ...request, headers: { 'content-type': 'application/json' } })).status, 401);
+    const doc = await (await app.request('/v1/openapi.json', { headers })).json() as any;
+    const operation = doc.paths['/v1/projects/{projectId}/workspace/export'].post;
+    const response = await app.request(path, request);
+    assert.equal(response.status, 200);
+    assert.equal(Value.Check(operation.requestBody.content['application/json'].schema, JSON.parse(request.body)), true);
+    const exported = await response.json();
+    assert.equal(Value.Check(operation.responses[200].content['application/json'].schema, exported), true);
+    assert.equal(exported.artifacts.length, 1);
+    assert.equal(exported.personalAgents.length, 1);
+    assert.equal(exported.conversations[0].messageCount, 1);
+    assert.equal((await app.request(path, { ...request, body: 'x'.repeat(4097) })).status, 413);
+  } finally { app.dispose(); store.close(); }
+});

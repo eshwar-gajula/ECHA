@@ -1,0 +1,5 @@
+.composer-send-preferences { margin-top: 7px; color: var(--muted-foreground, #526658); font-size: 12px; }
+.composer-send-preferences summary { width: fit-content; cursor: pointer; padding: 3px 0; font-weight: 600; }
+.composer-send-preferences label { display: inline-block; margin: 5px 6px 5px 0; }
+.composer-send-preferences select { max-width: 100%; border: 1px solid var(--border, #b9c9ba); border-radius: 7px; padding: 6px; background: var(--background, #fff); color: var(--foreground, #26392c); }
+.composer-send-preferences :focus-visible, .composer textarea:focus-visible { outline: 2px solid var(--ring, #397f51); outline-offset: 2px; }

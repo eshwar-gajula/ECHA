@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-19T11:00:41.543Z",
+  "scope": "Synthetic four-case local model holdout and two synthetic local-index retrieval queries. Single run per model, no hardware-controlled performance claim.",
+  "baselineModel": "qwen2.5:1.5b",
+  "candidateModel": "qwen2.5:3b",
+  "baseline": {
+    "schemaVersion": 1,
+    "datasetVersion": "1.0.0",
+    "datasetSha256": "98c5d7959858a886e17856f3b25829b0dfdbb1fbfcd7f20dca8cb4c4470ffe13",
+    "evidence": "live-local-ollama",
+    "accuracy": 1,
+    "results": [
+      {
+        "id": "literal",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 7726.1313
+      },
+      {
+        "id": "arithmetic",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 173.11689999999908
+      },
+      {
+        "id": "structured",
+        "kind": "structured",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 272.5543999999991
+      },
+      {
+        "id": "tool-arguments",
+        "kind": "tool",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 284.8773000000001
+      }
+    ],
+    "retrieval": [
+      {
+        "id": "single-fact",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      },
+      {
+        "id": "multiple-facets",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      }
+    ],
+    "retrievalEvidence": "synthetic-local-index"
+  },
+  "candidate": {
+    "schemaVersion": 1,
+    "datasetVersion": "1.0.0",
+    "datasetSha256": "98c5d7959858a886e17856f3b25829b0dfdbb1fbfcd7f20dca8cb4c4470ffe13",
+    "evidence": "live-local-ollama",
+    "accuracy": 1,
+    "results": [
+      {
+        "id": "literal",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 8000.061300000001
+      },
+      {
+        "id": "arithmetic",
+        "kind": "chat",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 191.00840000000062
+      },
+      {
+        "id": "structured",
+        "kind": "structured",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 355.95600000000013
+      },
+      {
+        "id": "tool-arguments",
+        "kind": "tool",
+        "correct": true,
+        "outcome": "scored",
+        "elapsedMs": 409.34299999999894
+      }
+    ],
+    "retrieval": [
+      {
+        "id": "single-fact",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      },
+      {
+        "id": "multiple-facets",
+        "recallAtK": 1,
+        "reciprocalRank": 1,
+        "ndcgAtK": 1
+      }
+    ],
+    "retrievalEvidence": "synthetic-local-index"
+  },
+  "comparison": {
+    "schemaVersion": 1,
+    "evidence": "live-local-ollama",
+    "datasetSha256": "98c5d7959858a886e17856f3b25829b0dfdbb1fbfcd7f20dca8cb4c4470ffe13",
+    "passed": true,
+    "results": [
+      {
+        "id": "literal",
+        "regressions": []
+      },
+      {
+        "id": "arithmetic",
+        "regressions": []
+      },
+      {
+        "id": "structured",
+        "regressions": []
+      },
+      {
+        "id": "tool-arguments",
+        "regressions": []
+      }
+    ],
+    "retrieval": [
+      {
+        "id": "single-fact",
+        "regressions": []
+      },
+      {
+        "id": "multiple-facets",
+        "regressions": []
+      }
+    ]
+  }
+}

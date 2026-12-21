@@ -1,0 +1,51 @@
+{
+  "name": "echa-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/prepare-local-speech-assets.mjs && vite --host 127.0.0.1",
+    "build": "node scripts/prepare-local-speech-assets.mjs && tsc -b && vite build",
+    "typecheck": "tsc -b --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "@radix-ui/react-slot": "^1.5.0",
+    "@shikijs/langs": "4.6.0",
+    "@shikijs/themes": "4.6.0",
+    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-virtual": "3.15.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "katex": "0.19.1",
+    "lucide-react": "^1.86.0",
+    "mermaid": "11.17.2",
+    "monaco-editor": "0.52.2",
+    "motion": "15.0.3",
+    "phonemizer": "1.2.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-markdown": "10.1.0",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "shiki": "^4.6.0",
+    "tailwind-merge": "^3.7.3",
+    "typebox": "1.4.7",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "4.7.0",
+    "tailwindcss": "^4.3.5",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "7.3.6"
+  }
+}

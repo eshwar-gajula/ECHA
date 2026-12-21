@@ -1,0 +1,400 @@
+{
+  "dataset": "semantic-memory-holdout-v1",
+  "datasetSha256": "778c59bc8871b8084c1188af11db1b6e4a8befdec2f693b74e24cf37cdaacdfd",
+  "evidence": "live-local-embeddings",
+  "model": "nomic-embed-text:latest",
+  "digest": "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f",
+  "dimensions": 768,
+  "k": 4,
+  "projects": 2,
+  "memories": 14,
+  "queries": 14,
+  "buildMs": 39651,
+  "lexical": {
+    "recall": 0.6429,
+    "reciprocalRank": 0.5952,
+    "ndcg": 0.6071
+  },
+  "semantic": {
+    "recall": 1,
+    "reciprocalRank": 1,
+    "ndcg": 1
+  },
+  "cases": [
+    {
+      "id": "s01",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a08",
+        "a07",
+        "a05",
+        "a04"
+      ],
+      "semanticRanks": [
+        "a01",
+        "a06",
+        "a05",
+        "a07"
+      ],
+      "lexical": {
+        "recall": 0,
+        "reciprocalRank": 0,
+        "ndcg": 0
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 264
+    },
+    {
+      "id": "s02",
+      "project": "beacon",
+      "lexicalRanks": [
+        "b06",
+        "b04",
+        "b01"
+      ],
+      "semanticRanks": [
+        "b01",
+        "b02",
+        "b05",
+        "b06"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 0.3333333333333333,
+        "ndcg": 0.5
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 1474
+    },
+    {
+      "id": "s03",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a08",
+        "a04",
+        "a03"
+      ],
+      "semanticRanks": [
+        "a02",
+        "a01",
+        "a03",
+        "a06"
+      ],
+      "lexical": {
+        "recall": 0,
+        "reciprocalRank": 0,
+        "ndcg": 0
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 0,
+      "semanticMs": 229
+    },
+    {
+      "id": "s04",
+      "project": "beacon",
+      "lexicalRanks": [
+        "b02",
+        "b06",
+        "b05",
+        "b04"
+      ],
+      "semanticRanks": [
+        "b02",
+        "b01",
+        "b06",
+        "b03"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 0,
+      "semanticMs": 284
+    },
+    {
+      "id": "s05",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a08",
+        "a07",
+        "a01"
+      ],
+      "semanticRanks": [
+        "a03",
+        "a05",
+        "a08",
+        "a01"
+      ],
+      "lexical": {
+        "recall": 0,
+        "reciprocalRank": 0,
+        "ndcg": 0
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 303
+    },
+    {
+      "id": "s06",
+      "project": "beacon",
+      "lexicalRanks": [
+        "b06",
+        "b05",
+        "b04"
+      ],
+      "semanticRanks": [
+        "b03",
+        "b05",
+        "b04",
+        "b02"
+      ],
+      "lexical": {
+        "recall": 0,
+        "reciprocalRank": 0,
+        "ndcg": 0
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 275
+    },
+    {
+      "id": "s07",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a04"
+      ],
+      "semanticRanks": [
+        "a04",
+        "a05",
+        "a08",
+        "a06"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 256
+    },
+    {
+      "id": "s08",
+      "project": "beacon",
+      "lexicalRanks": [
+        "b04"
+      ],
+      "semanticRanks": [
+        "b04",
+        "b01",
+        "b06",
+        "b05"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 288
+    },
+    {
+      "id": "s09",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a05",
+        "a08",
+        "a07",
+        "a06"
+      ],
+      "semanticRanks": [
+        "a05",
+        "a06",
+        "a01",
+        "a03"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 0,
+      "semanticMs": 290
+    },
+    {
+      "id": "s10",
+      "project": "beacon",
+      "lexicalRanks": [
+        "b05",
+        "b04"
+      ],
+      "semanticRanks": [
+        "b05",
+        "b01",
+        "b06",
+        "b03"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 0,
+      "semanticMs": 276
+    },
+    {
+      "id": "s11",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a08",
+        "a04",
+        "a03"
+      ],
+      "semanticRanks": [
+        "a06",
+        "a08",
+        "a05",
+        "a01"
+      ],
+      "lexical": {
+        "recall": 0,
+        "reciprocalRank": 0,
+        "ndcg": 0
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 273
+    },
+    {
+      "id": "s12",
+      "project": "beacon",
+      "lexicalRanks": [
+        "b06",
+        "b05",
+        "b04"
+      ],
+      "semanticRanks": [
+        "b06",
+        "b01",
+        "b02",
+        "b03"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 1188
+    },
+    {
+      "id": "s13",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a07",
+        "a04"
+      ],
+      "semanticRanks": [
+        "a07",
+        "a05",
+        "a04",
+        "a01"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 0,
+      "semanticMs": 247
+    },
+    {
+      "id": "s14",
+      "project": "atlas",
+      "lexicalRanks": [
+        "a08",
+        "a04",
+        "a03"
+      ],
+      "semanticRanks": [
+        "a08",
+        "a06",
+        "a01",
+        "a05"
+      ],
+      "lexical": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "semantic": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1
+      },
+      "lexicalMs": 1,
+      "semanticMs": 249
+    }
+  ]
+}

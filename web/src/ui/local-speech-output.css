@@ -1,0 +1,8 @@
+.local-speech-section { display: grid; gap: .3rem; width: 100%; min-width: 0; }
+.local-speech-section label { display: grid; gap: .3rem; font-size: .8rem; }
+.local-speech-section select { width: 100%; max-width: 28rem; min-width: 0; padding: .35rem .5rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--background); color: var(--foreground); }
+.local-speech-section select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.local-speech-section-navigation { display: flex; flex-wrap: wrap; gap: .4rem; }
+.local-speech-section-jump { display: flex; flex-wrap: wrap; align-items: end; gap: .4rem; }
+.local-speech-section-jump input { width: 6rem; padding: .35rem .5rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--background); color: var(--foreground); }
+.local-speech-section-jump input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

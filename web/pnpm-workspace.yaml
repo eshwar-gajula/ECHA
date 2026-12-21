@@ -1,0 +1,9 @@
+packages:
+  - .
+allowBuilds:
+  esbuild: true
+  onnxruntime-node: false
+  protobufjs: false
+overrides:
+  katex: 0.19.1
+  dompurify: 3.5.1

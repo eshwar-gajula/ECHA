@@ -1,0 +1,9 @@
+# Local voice recognition
+
+After installing the local speech models, run `pnpm exec tsx scripts/verify-voice-model-assets.ts` from the repository root. This checks the size and SHA-256 of every served Whisper and Kokoro asset against the pinned revisions. The server also verifies each asset before returning it with an immutable cache policy. Custom model directories can be selected with `ECHA_LOCAL_SPEECH_MODEL_DIRECTORY` and `ECHA_LOCAL_SPEECH_OUTPUT_MODEL_DIRECTORY`.
+
+The web app uses a dedicated Web Worker and Hugging Face Transformers.js to run Whisper in the user's browser. Audio is captured as in-memory mono PCM, resampled to 16 kHz, and passed directly to the worker. The worker does not receive a URL, file path, `Blob`, or server route, and the app has no audio upload endpoint. Cancelling terminates the worker so active inference stops.
+
+Install the pinned `onnx-community/whisper-tiny.en` model revision `3a6d57ee9c665610614068e8592d8baee0188181` on the ECHA host with `pnpm --dir web exec node scripts/verify-local-stt.mjs --install-only`. ECHA then serves the allow-listed model files from its authenticated loopback API; browser inference disables remote model loading. Browser model files are cached locally after retrieval. Microphone audio is never sent to ECHA's API or the Hub. The model is Apache-2.0 licensed. Its source is [the ONNX Community model card](https://huggingface.co/onnx-community/whisper-tiny.en/tree/3a6d57ee9c665610614068e8592d8baee0188181).
+
+The optional `pnpm --dir web exec node scripts/verify-local-stt.mjs` check exercises a public JFK audio sample against the pinned model with local CPU inference. Its fixture and model cache are written under the ignored repository `.data/echa-local-speech/` directory. This verification does not use a microphone and does not test device permissions, first-audio latency, barge-in, or live voice interaction; those remain separate acceptance gates.

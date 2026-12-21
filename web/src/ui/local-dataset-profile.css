@@ -1,0 +1,20 @@
+.local-dataset-profile { display: grid; gap: .7rem; min-width: 0; padding: .9rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--card); color: var(--foreground); }
+.local-dataset-profile h3, .local-dataset-profile h4, .local-dataset-profile p { margin: 0; }
+.local-dataset-profile h3, .local-dataset-profile h4 { font-weight: 700; }
+.local-dataset-profile p, .local-dataset-profile label, .local-dataset-profile table { font-size: .875rem; line-height: 1.5; }
+.local-dataset-profile form, .local-dataset-profile fieldset, .dataset-result { display: grid; gap: .6rem; min-width: 0; }
+.local-dataset-profile fieldset { padding: .7rem; border: 1px solid var(--border); border-radius: .5rem; }
+.local-dataset-profile legend { padding: 0 .3rem; font-weight: 600; }
+.local-dataset-profile input[type=file] { width: 100%; min-width: 0; }
+.dataset-consent { display: flex; align-items: flex-start; gap: .5rem; }
+.dataset-consent input { margin-top: .3rem; flex-shrink: 0; }
+.dataset-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.dataset-table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: .5rem; }
+.dataset-table-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
+.dataset-table-scroll caption { padding: .5rem; text-align: left; font-weight: 600; }
+.dataset-table-scroll th, .dataset-table-scroll td { padding: .45rem .6rem; border-top: 1px solid var(--border); vertical-align: top; }
+.dataset-table-scroll th { font-weight: 600; overflow-wrap: anywhere; }
+.dataset-table-scroll td { overflow-wrap: anywhere; }
+.dataset-preview { display: grid; gap: .5rem; min-width: 0; }
+.local-dataset-profile :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.local-dataset-profile [role=alert] { font-weight: 600; }

@@ -1,0 +1,23 @@
+.plugin-directory { display: grid; gap: 12px; }
+.plugin-directory .apps-section-heading { margin-bottom: 0; }
+.plugin-directory-filters { display: grid; grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(120px, 1fr)); gap: 12px; }
+.plugin-directory-filters label { display: grid; gap: 5px; color: #405746; font-size: 12px; font-weight: 650; }
+.plugin-directory-filters input, .plugin-directory-filters select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid #b9cbb8; border-radius: 9px; background: #fff; color: #26392c; font: inherit; font-weight: 400; }
+.plugin-directory :is(input, select, button, summary):focus-visible { outline: 3px solid #56866a; outline-offset: 3px; }
+.plugin-directory .apps-muted { margin: 0; font-size: 12px; }
+.plugin-directory > .text-button { justify-self: start; }
+.plugin-directory-recommendations { color: #405746; font-size: 12px; }
+.plugin-directory-recommendations label { font-weight: 650; }
+.plugin-directory-recommendations select { max-width: 100%; min-height: 36px; padding: 5px 9px; border: 1px solid #b9cbb8; border-radius: 8px; background: #fff; color: #26392c; }
+.plugin-directory-recommendations ul { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
+.plugin-directory details { color: #405746; font-size: 13px; line-height: 1.5; }
+.plugin-directory summary { width: fit-content; cursor: pointer; font-weight: 650; }
+.plugin-directory details > :not(summary) { margin-top: 10px; }
+.plugin-directory .app-access-summary { margin-top: 10px; }
+.plugin-directory-history { max-height: 240px; overflow: auto; padding: 0 0 0 22px; }
+.plugin-directory-history li { padding: 3px 0; }
+.plugin-directory-history time { color: #627467; font-size: 11px; }
+.plugin-directory-confirm { padding: 12px; border: 1px solid #e8c6bc; border-radius: 10px; background: #fff6f2; color: #713d32; font-size: 13px; }
+.plugin-directory-confirm p { margin: 0 0 8px; }
+@media (max-width: 850px) { .plugin-directory-filters { grid-template-columns: 1fr 1fr; } .plugin-directory-filters label:first-child { grid-column: 1 / -1; } }
+@media (max-width: 420px) { .plugin-directory-filters { grid-template-columns: 1fr; } }

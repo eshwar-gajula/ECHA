@@ -1,0 +1,32 @@
+[package]
+name = "echa-workspace-fs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "echa_workspace_fs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+napi = { version = "3.16.3", features = ["napi8"] }
+napi-derive = "3.7.2"
+regex = "1.12"
+sha2 = "0.10.9"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Wdk_Foundation",
+  "Wdk_Storage_FileSystem",
+  "Wdk_System_SystemServices",
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Threading"
+] }
+
+[build-dependencies]
+napi-build = "2.7.0"

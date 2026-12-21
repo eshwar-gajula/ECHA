@@ -1,0 +1,23 @@
+@import './theme-dark.generated.css';
+
+:root { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #141c19;
+  --foreground: #e0e9e2;
+  --card: #202b25;
+  --card-foreground: #e0e9e2;
+  --primary: #315a40;
+  --primary-foreground: #f3f7f3;
+  --secondary: #29372e;
+  --secondary-foreground: #cce8d2;
+  --muted: #1b251f;
+  --muted-foreground: #aebeb2;
+  --border: #405148;
+  --ring: #9bc8a7;
+  color: var(--foreground);
+  background: var(--background);
+}
+.theme-control label { display: block; margin: 8px 0 5px; font-size: 12px; font-weight: 700; }
+.theme-control select { width: min(100%, 260px); }
+:root[data-theme="dark"] :focus-visible { outline-color: #9bc8a7; }

@@ -1,0 +1,64 @@
+.realtime-voice-panel {
+  margin: .55rem 0;
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  background: var(--card);
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.realtime-voice-panel > summary {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 2.75rem;
+  padding: .6rem .8rem;
+  border-radius: .7rem;
+  cursor: pointer;
+  font-size: .875rem;
+  font-weight: 650;
+  list-style: none;
+}
+.realtime-voice-panel > summary::-webkit-details-marker { display: none; }
+.realtime-voice-panel > summary::after { content: '›'; margin-inline-start: auto; font-size: 1.2rem; line-height: 1; }
+.realtime-voice-panel[open] > summary::after { transform: rotate(90deg); }
+.realtime-voice-panel > summary svg, .realtime-voice-status svg, .realtime-voice-disclosure svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+}
+.realtime-voice-panel[open] > summary { border-bottom: 1px solid var(--border); border-radius: .7rem .7rem 0 0; }
+.realtime-voice-controls { display: grid; gap: .7rem; min-width: 0; padding: .85rem; }
+.realtime-voice-controls p { margin: 0; font-size: .875rem; line-height: 1.5; }
+.realtime-voice-disclosure { display: flex; align-items: flex-start; gap: .55rem; padding: .65rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--muted); color: var(--muted-foreground); }
+.realtime-voice-disclosure svg { margin-top: .15rem; }
+.realtime-voice-controls .realtime-voice-model { font-size: .8rem; color: var(--muted-foreground); }
+.realtime-microphone-settings { border: 1px solid var(--border); border-radius: .55rem; padding: .55rem .65rem; }
+.realtime-microphone-settings > summary { cursor: pointer; font-size: .875rem; font-weight: 600; }
+.realtime-microphone-settings[open] { display: grid; gap: .55rem; }
+.realtime-microphone-settings label { display: grid; gap: .3rem; font-size: .875rem; }
+.realtime-microphone-settings select { min-height: 2.5rem; max-width: 100%; border: 1px solid var(--border); border-radius: .45rem; padding: .35rem .5rem; background: var(--background); color: var(--foreground); }
+.realtime-microphone-settings > button { justify-self: start; }
+.realtime-microphone-settings p { color: var(--muted-foreground); }
+.realtime-voice-consent { display: flex; align-items: flex-start; gap: .55rem; font-size: .875rem; line-height: 1.5; cursor: pointer; }
+.realtime-voice-consent input { flex: none; width: 1rem; height: 1rem; margin: .22rem 0 0; accent-color: var(--primary); }
+.realtime-voice-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.realtime-voice-controls > button { justify-self: start; }
+.realtime-voice-status { display: flex; align-items: flex-start; gap: .5rem; padding: .55rem .65rem; border-inline-start: 3px solid var(--border); color: var(--muted-foreground); }
+.realtime-voice-status svg { margin-top: .12rem; }
+.realtime-voice-transcript { min-width: 0; border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; }
+.realtime-voice-transcript h3 { margin: 0 0 .3rem; font-size: .95rem; }
+.realtime-voice-transcript > p { color: var(--muted-foreground); }
+.realtime-voice-transcript ol { display: grid; gap: .65rem; max-height: 18rem; overflow: auto; margin: .65rem 0 0; padding: 0; list-style: none; }
+.realtime-voice-transcript li { min-width: 0; padding: .55rem; border-radius: .5rem; background: var(--muted); }
+.realtime-voice-transcript li strong { font-size: .8rem; }
+.realtime-voice-transcript li p { white-space: pre-wrap; margin: .25rem 0; }
+.realtime-voice-controls:is([data-phase='listening'], [data-phase='speaking']) .realtime-voice-status { border-color: var(--primary); color: var(--foreground); }
+.realtime-voice-controls[data-phase='error'] .realtime-voice-status, .realtime-voice-controls [role='alert'] { border-color: currentColor; color: var(--foreground); font-weight: 650; }
+.realtime-voice-panel :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+@media (max-width: 600px) {
+  .realtime-voice-controls { padding: .7rem; }
+  .realtime-voice-actions > button { flex: 1 1 9rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .realtime-voice-panel *, .realtime-voice-panel *::before, .realtime-voice-panel *::after { animation: none; transition: none; }
+}

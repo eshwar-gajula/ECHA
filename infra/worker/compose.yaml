@@ -1,0 +1,29 @@
+services:
+  worker:
+    build:
+      context: ../..
+      dockerfile: infra/worker/Dockerfile
+      args:
+        NODE_IMAGE: ${ECHA_WORKER_NODE_IMAGE:-node:24-bookworm-slim}
+    image: echa-text-worker:local
+    user: '1000:1000'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1.0
+    environment:
+      ECHA_WORKER_ENDPOINT: ${ECHA_WORKER_ENDPOINT:?Set the authorized HTTPS worker gateway origin}
+      ECHA_WORKER_PROCESSOR: extractive
+      ECHA_WORKER_CAPABILITY: ${ECHA_WORKER_CAPABILITY:-text-summary}
+    secrets:
+      - echa_worker_token
+    restart: 'on-failure:3'
+
+secrets:
+  echa_worker_token:
+    file: ${ECHA_WORKER_SECRET_FILE:?Set the absolute path to the worker token file}

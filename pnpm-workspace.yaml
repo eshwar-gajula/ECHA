@@ -1,0 +1,6 @@
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - openai@7.72.0
+overrides:
+  image-size: 2.0.4

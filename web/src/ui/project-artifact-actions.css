@@ -1,0 +1,74 @@
+.project-artifact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 100%;
+}
+.project-artifact-actions .project-artifact-button { min-height: 38px; }
+.project-artifact-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 5px;
+  color: #3c694e;
+  font-size: 12px;
+  font-weight: 650;
+}
+.project-artifact-saved svg { width: 15px; height: 15px; }
+.project-artifact-status, .project-artifact-error {
+  flex: 1 1 100%;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.project-artifact-status { color: #42634a; }
+.project-artifact-error { color: #983b32; }
+.project-artifact-confirm {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e9c9b7;
+  border-radius: 12px;
+  background: #fff8f2;
+}
+.project-artifact-confirm p { flex: 1 1 100%; margin: 0; color: #604b40; font-size: 13px; line-height: 1.55; }
+.project-artifact-preview {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid #dce5d9;
+  border-radius: 14px;
+  background: #fbfcf9;
+}
+.project-artifact-preview > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #e5ebe2;
+}
+.project-artifact-preview > header h3 { margin: 5px 0 0; color: #2d4836; font-size: 14px; }
+.project-artifact-preview > header > p { margin: 4px 0 0; color: #748177; font-size: 11px; text-align: right; }
+.project-artifact-eyebrow { margin: 0; color: #78867a; font-size: 9px; font-weight: 700; letter-spacing: .13em; }
+.project-artifact-rendered {
+  max-height: min(60vh, 560px);
+  overflow: auto;
+  padding: 16px 20px;
+  color: #2f3831;
+  overscroll-behavior: contain;
+}
+.project-artifact-rendered .echa-markdown { max-width: 100%; }
+.project-artifact-rendered pre { max-width: 100%; overflow: auto; }
+@media (max-width: 780px) {
+  .project-artifact-actions .project-artifact-button { min-height: 44px; }
+  .project-artifact-confirm > button { min-height: 44px; }
+  .project-artifact-preview > header { flex-direction: column; }
+  .project-artifact-preview > header > p { text-align: left; }
+  .project-artifact-rendered { max-height: 52vh; padding: 14px; }
+}
