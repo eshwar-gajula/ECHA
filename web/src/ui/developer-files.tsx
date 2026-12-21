@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { developerNewFileDrafts, MAX_NEW_FILE_DRAFTS, newFileDraftScope, newFileDraftValid } from './developer-new-file-drafts';
+import { developerNewFileDrafts, MAX_NEW_FILE_DRAFTS, newFileDraftScope, newFileDraftValid, type NewFileDraft } from './developer-new-file-drafts';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { createApi, TaskState, WorkspaceReviewAcknowledgment } from '../api';
 import { ApiError, parseSelectedTestPaths } from '../api';
@@ -10,6 +10,8 @@ import { mayRestoreWorkspaceFocus, workspaceFileFocusReady, type WorkspaceFileFo
 import { nextEditorLocation, type EditorLocation } from './editor-location';
 import { MAX_DEVELOPER_FILE_DRAFTS } from './developer-file-drafts';
 import { developerFileDraftKey, developerFileDraftStore } from './developer-file-draft-store';
+import { rebaseDeveloperFileDraft } from './developer-file-rebase';
+import type { DeveloperFileDraft } from './developer-file-drafts';
 
 const MonacoEditorView = lazy(() => import('./monaco-editor-view').then(module => ({ default: module.MonacoEditorView })));
 const MonacoDiffView = lazy(() => import('./monaco-editor-view').then(module => ({ default: module.MonacoDiffView })));
@@ -82,6 +84,20 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
   const newFileLimitReached = Object.keys(newFileDrafts).length >= MAX_NEW_FILE_DRAFTS;
   const newFileIsOpen = !!newFileDraft;
   const newFileInput = useRef<HTMLInputElement>(null);
+  const newFileOpenButton = useRef<HTMLButtonElement>(null);
+  const newFileDiscardButton = useRef<HTMLButtonElement>(null);
+  const newFileCancelButton = useRef<HTMLButtonElement>(null);
+  const newFileRestoreFocus = useRef(false);
+  const [newFileDiscard, setNewFileDiscard] = useState<{ key: string; draft: NewFileDraft } | null>(null);
+  const [newFileDiscardError, setNewFileDiscardError] = useState('');
+  useLayoutEffect(() => {
+    if (newFileDiscard?.key === newFileKey) newFileCancelButton.current?.focus();
+    else if (newFileRestoreFocus.current) {
+      newFileRestoreFocus.current = false;
+      (newFileIsOpen ? newFileDiscardButton.current : newFileOpenButton.current)?.focus();
+    }
+  }, [newFileDiscard, newFileKey, newFileIsOpen]);
+  useEffect(() => { setNewFileDiscard(null); setNewFileDiscardError(''); }, [newFileKey]);
   useEffect(() => { if (newFileIsOpen) newFileInput.current?.focus(); }, [newFileKey, newFileIsOpen]);
   const [draftConfirm, setDraftConfirm] = useState<{ action: 'discard' | 'reload'; key: string; text: string } | null>(null);
   const draftConfirmRef = useRef<typeof draftConfirm>(null);
@@ -245,6 +261,9 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
   const editorValue = currentDraft?.text ?? file?.text ?? '';
   const changed = Boolean(file && currentDraft && currentDraft.text !== currentDraft.originalText);
   const staleDraft = Boolean(file && currentDraft && file.sha256 !== currentDraft.originalSha256);
+  const [rebasePreview, setRebasePreview] = useState<{ draft: DeveloperFileDraft; saved: { text: string; sha256: string }; merged: string; manual?: boolean } | null>(null);
+  const [rebaseError, setRebaseError] = useState('');
+  useEffect(() => { setRebasePreview(null); setRebaseError(''); }, [fileKey, file?.sha256]);
   const draftBytes = new TextEncoder().encode(editorValue).byteLength;
   const draftTooLarge = draftBytes > 65_536;
   const segments = directory ? directory.split('/') : [];
@@ -529,7 +548,7 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
           </section>}
 
           <div className="developer-file-list-heading"><h3>Files</h3>
-            {taskState === 'running' && <button type="button" disabled={!!newFileDraft || newFileLimitReached} onClick={() => developerNewFileDrafts.open(newFileKey, directory)}>New file</button>}
+            {taskState === 'running' && <button ref={newFileOpenButton} type="button" disabled={!!newFileDraft || newFileLimitReached} onClick={() => developerNewFileDrafts.open(newFileKey, directory)}>New file</button>}
             <button type="button" onClick={() => void directoryQuery.refetch()} disabled={directoryQuery.isFetching} aria-busy={directoryQuery.isFetching}>
               {directoryQuery.isFetching ? 'Refreshing…' : 'Refresh'}</button></div>
           {newFileLimitReached && !newFileDraft && <p role="status">The new-file draft limit is reached. Return to a task with a draft and submit or discard it.</p>}
@@ -541,7 +560,26 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
               onChange={event => developerNewFileDrafts.edit(newFileKey, { content: event.target.value })} rows={8} />
             {newFileDraft.error && <p role="alert">{newFileDraft.error}</p>}
             <button type="submit" disabled={newFileDraft.submitting || !newFileDraft.name.trim() || taskState !== 'running'}>{newFileDraft.submitting ? 'Submitting…' : 'Submit for review'}</button>
-            <button type="button" disabled={newFileDraft.submitting} onClick={() => developerNewFileDrafts.discard(newFileKey)}>Discard new file draft</button>
+            <button ref={newFileDiscardButton} type="button" disabled={newFileDraft.submitting} onClick={() => {
+              setNewFileDiscardError(''); setNewFileDiscard({ key: newFileKey, draft: newFileDraft });
+            }}>Discard new file draft</button>
+            {newFileDiscard?.key === newFileKey && <div role="group" aria-label="Confirm new file draft discard"
+              className="developer-file-confirm" onKeyDown={event => {
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); newFileRestoreFocus.current = true; setNewFileDiscard(null); }
+              }}>
+              <p>Discard this new file draft? This cannot be undone.</p>
+              {newFileDiscard.draft !== newFileDraft && <p role="alert">The draft changed. Review it again before discarding.</p>}
+              <button type="button" disabled={newFileDraft.submitting || newFileDiscard.draft !== newFileDraft} onClick={() => {
+                if (developerNewFileDrafts.discardConfirmed(newFileDiscard.key, newFileDiscard.draft)) {
+                  newFileRestoreFocus.current = true;
+                  setNewFileDiscard(null); setNewFileDiscardError('');
+                } else setNewFileDiscardError('The draft changed. Review it again before discarding.');
+              }}>Confirm discard</button>{' '}
+              <button ref={newFileCancelButton} type="button" onClick={() => {
+                newFileRestoreFocus.current = true; setNewFileDiscard(null); setNewFileDiscardError('');
+              }}>Keep draft</button>
+              {newFileDiscardError && <p role="alert">{newFileDiscardError}</p>}
+            </div>}
           </form>}
           <nav className="developer-file-breadcrumbs" aria-label="Current directory">
             <button type="button" aria-current={directory === '' ? 'location' : undefined} onClick={event => navigateDirectory('', event.currentTarget, directory.split('/')[0])}>Workspace</button>
@@ -626,7 +664,36 @@ export function DeveloperFilesPanel({ client, projectId, taskId, taskState, proj
             {editorMode === 'edit' && revealLocation?.path === file.path && <p className="developer-diff-status" role="status">
               Requested editor location · {file.path}:{revealLocation.line}:{revealLocation.column}
             </p>}
-            {staleDraft && <p className="developer-file-warning" role="alert">The workspace file changed after this draft was opened. Reload the file and review the latest version before submitting.</p>}
+            {staleDraft && <p className="developer-file-warning" role="alert">The workspace file changed after this draft was opened. Preview a rebase or review the latest version before submitting.</p>}
+            {staleDraft && currentDraft && taskState === 'running' && <section aria-label="Rebase file draft">
+              <button type="button" disabled={patchBusy || fileQuery.isFetching} onClick={() => {
+                const merged = rebaseDeveloperFileDraft(currentDraft.originalText, currentDraft.text, file.text);
+                setRebaseError(merged === null ? 'Changes overlap or cannot be merged safely. Your draft is preserved for manual review.' : '');
+                setRebasePreview(merged === null ? null : { draft: currentDraft, saved: { text: file.text, sha256: file.sha256 }, merged });
+              }}>Preview non-overlapping rebase</button>{' '}
+              <button type="button" disabled={patchBusy || fileQuery.isFetching} onClick={() => {
+                setRebaseError('');
+                setRebasePreview({ draft: currentDraft, saved: { text: file.text, sha256: file.sha256 }, merged: currentDraft.text, manual: true });
+              }}>Review draft against saved file</button>
+              {rebaseError && <p role="alert">{rebaseError}</p>}
+              {rebasePreview && rebasePreview.draft === currentDraft && rebasePreview.saved.sha256 === file.sha256 && <>
+                <p role="status">{rebasePreview.manual ? 'Manual comparison. Review the saved changes and edit your draft if needed before accepting.' :
+                  'Review the combined draft before accepting.'} The saved file remains unchanged.</p>
+                <div className="developer-monaco-shell"><Suspense fallback={<p role="status">Loading comparison…</p>}>
+                  <MonacoDiffView path={file.path} original={rebasePreview.saved.text} modified={rebasePreview.merged} />
+                </Suspense></div>
+                {rebasePreview.manual && <label>Combined draft
+                  <textarea value={rebasePreview.merged} rows={8} onChange={event => setRebasePreview({ ...rebasePreview, merged: event.target.value })} />
+                </label>}
+                <button type="button" disabled={patchBusy || new TextEncoder().encode(rebasePreview.merged).byteLength > 65_536 || rebasePreview.merged.includes('\0')} onClick={() => {
+                  if (!developerFileDraftStore.rebase(fileKey, rebasePreview.draft, rebasePreview.saved, rebasePreview.merged)) {
+                    setRebaseError('The draft changed. Preview the rebase again.');
+                  }
+                  setRebasePreview(null);
+                }}>Accept rebased draft</button>{' '}
+                <button type="button" onClick={() => setRebasePreview(null)}>Cancel rebase</button>
+              </>}
+            </section>}
             {draftLimitReached && <p className="developer-file-warning" role="status">The draft limit is reached. Submit or discard an existing draft before editing another file.</p>}
             <div className="developer-file-footer">
               <p className={changed ? 'changed' : ''} role="status" aria-live="polite">

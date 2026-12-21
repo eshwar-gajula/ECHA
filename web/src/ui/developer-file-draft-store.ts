@@ -25,6 +25,12 @@ export function createDeveloperFileDraftStore() {
       if (pending.has(key)) return;
       const next = discardConfirmedDeveloperFileDraft(drafts, key, text); if (next !== drafts) publish(next);
     },
+    rebase(key: string, expected: DeveloperFileDraft, saved: { text: string; sha256: string }, merged: string): boolean {
+      if (pending.has(key) || drafts[key] !== expected) return false;
+      const next = updateDeveloperFileDraft(drafts, { ...expected, text: merged, originalText: saved.text, originalSha256: saved.sha256 });
+      if (next !== drafts) publish(next);
+      return true;
+    },
     isSubmitting(key: string) { return pending.has(key); },
     begin(key: string): DeveloperFileDraft | undefined {
       const draft = drafts[key];

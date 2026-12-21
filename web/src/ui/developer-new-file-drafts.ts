@@ -26,6 +26,10 @@ export function createNewFileDraftStore() {
       if (draft && !draft.submitting) put(key, { ...draft, ...changes });
     },
     discard(key: string) { if (drafts[key] && !drafts[key]!.submitting) put(key); },
+    discardConfirmed(key: string, expected: NewFileDraft): boolean {
+      if (drafts[key] !== expected || expected.submitting) return false;
+      put(key); return true;
+    },
     begin(key: string): NewFileDraft | undefined {
       const draft = drafts[key];
       if (!draft || draft.submitting) return undefined;

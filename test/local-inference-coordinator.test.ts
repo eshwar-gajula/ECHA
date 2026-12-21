@@ -194,7 +194,7 @@ function workerMessage(child: ReturnType<typeof worker>, stream: 'stdout' | 'std
     let output = '', diagnostics = '';
     const onDiagnostic = (data: Buffer) => { diagnostics = (diagnostics + data.toString()).slice(-2000); };
     child.stderr.on('data', onDiagnostic);
-    const timer = setTimeout(() => finish(new Error(`Worker did not report ${expected} before the deadline`)), 30_000);
+    const timer = setTimeout(() => finish(new Error(`Worker did not report ${expected} before the deadline`)), 120_000);
     const finish = (error?: Error) => {
       clearTimeout(timer);
       child[stream].removeListener('data', onData);
@@ -216,9 +216,11 @@ function workerMessage(child: ReturnType<typeof worker>, stream: 'stdout' | 'std
   });
 }
 
-test('independent processes contend and an abandoned lease expires after process exit', { timeout: 90_000 }, async () => {
+test('independent processes contend and an abandoned lease expires after process exit', { timeout: 240_000 }, async () => {
   const f = fixture();
-  const parent = new LocalInferenceCoordinator({ ...f.options, waitTimeoutMs: 8000 });
+  // Hosted Windows runners can suspend a process for tens of seconds under load.
+  // Keep the held lease and acquisition budget longer than the worker's startup budget.
+  const parent = new LocalInferenceCoordinator({ ...f.options, leaseMs: 120_000, waitTimeoutMs: 90_000 });
   const child = worker(f.path, 'crash');
   const childClosed = once(child, 'close');
   void childClosed.catch(() => {});

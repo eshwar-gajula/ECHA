@@ -50,6 +50,7 @@ import { notificationAvailableAt, type QuietHours } from './quiet-hours.js';
 import { decodeProjectArtifactContent, encodeProjectArtifactContent, MAX_PROJECT_ARTIFACT_BYTES,
   type ProjectArtifact, type ProjectArtifactListItem, type ProjectArtifactVersionMetadata } from './artifacts.js';
 import { verifyArtifactAncestry } from './artifact-ancestry-verification.js';
+import { validArtifactVerification } from './artifact-verification-receipt.js';
 import { consumeWorkspaceVerificationAttestation, validWorkspaceVerificationAttestation, workspaceAttestationJournalDigest, workspaceClaimsDigest, type WorkspaceVerificationAttestation } from './task-verification-attestation.js';
 import { eventCorrelationId } from './event-correlation.js';
 import { classifyPlanSteps, planMilestoneEvidence, validateTaskPlan, type PlanMilestone, type PlanMilestoneEvidence, type PlanStepState, type TaskPlan } from './task-plan.js';
@@ -4928,6 +4929,7 @@ export class Store {
       const receipt: ArtifactVerification = { id: randomUUID(), projectId, artifactId, version, checkedAt: new Date().toISOString(),
         method: 'sha256-metadata-v1', outcome: Object.values(checks).every(Boolean) ? 'passed' : 'failed',
         expectedSha256: row.expectedSha256, actualSha256, expectedBytes: row.expectedBytes, actualBytes, checks };
+      if (!validArtifactVerification(receipt, receipt)) throw new Error('ARTIFACT_VERIFICATION_CORRUPT');
       this.db.prepare('INSERT INTO artifact_verifications(id,project_id,artifact_id,version,receipt,checked_at) VALUES(?,?,?,?,?,?)')
         .run(receipt.id, projectId, artifactId, version, JSON.stringify(receipt), receipt.checkedAt);
       this.db.prepare(`DELETE FROM artifact_verifications WHERE project_id=? AND artifact_id=? AND version=? AND id NOT IN
@@ -4938,10 +4940,18 @@ export class Store {
   }
 
   getLatestArtifactVerification(projectId: string, artifactId: string, version: number): ArtifactVerification | undefined {
-    const row = this.db.prepare(`SELECT v.receipt FROM artifact_verifications v JOIN project_artifacts a ON a.project_id=v.project_id AND a.id=v.artifact_id
+    const row = this.db.prepare(`SELECT v.id,v.project_id AS projectId,v.artifact_id AS artifactId,v.version,v.checked_at AS checkedAt,
+      CASE WHEN length(v.receipt)<=4096 THEN v.receipt ELSE NULL END AS receipt
+      FROM artifact_verifications v JOIN project_artifacts a ON a.project_id=v.project_id AND a.id=v.artifact_id
       WHERE v.project_id=? AND v.artifact_id=? AND v.version=? AND ${visibleArtifactSource('a')}
-      ORDER BY v.checked_at DESC,v.rowid DESC LIMIT 1`).get(projectId, artifactId, version) as { receipt: string } | undefined;
-    return row ? JSON.parse(row.receipt) as ArtifactVerification : undefined;
+      ORDER BY v.checked_at DESC,v.rowid DESC LIMIT 1`).get(projectId, artifactId, version) as {
+        id: string; projectId: string; artifactId: string; version: number; checkedAt: string; receipt: string | null;
+      } | undefined;
+    if (!row) return undefined;
+    let receipt: unknown;
+    try { receipt = row.receipt === null ? null : JSON.parse(row.receipt); } catch { throw new Error('ARTIFACT_VERIFICATION_CORRUPT'); }
+    if (!validArtifactVerification(receipt, row)) throw new Error('ARTIFACT_VERIFICATION_CORRUPT');
+    return receipt;
   }
 
   saveProjectArtifactVersion(projectId: string, artifactId: string,

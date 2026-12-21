@@ -34,3 +34,18 @@ test('drafts validate filenames and UTF-8 size and never evict unsaved work', ()
   assert.equal(newFileDraftValid({ ...base, name: 'valid.ts', content: 'é'.repeat(32768) }), true);
   assert.equal(newFileDraftValid({ ...base, name: 'valid.ts', content: 'é'.repeat(32769) }), false);
 });
+
+test('discard confirmation is bound to the exact draft and cannot remove a newer or submitting draft', () => {
+  const store = createNewFileDraftStore();
+  store.open('key', 'src');
+  const original = store.snapshot().key!;
+  store.edit('key', { name: 'new.ts' });
+  assert.equal(store.discardConfirmed('key', original), false);
+  const current = store.snapshot().key!;
+  const pending = store.begin('key')!;
+  assert.equal(store.discardConfirmed('key', current), false);
+  assert.equal(store.discardConfirmed('key', pending), false);
+  store.finish('key', pending, 'Retry');
+  assert.equal(store.discardConfirmed('key', store.snapshot().key!), true);
+  assert.equal(store.snapshot().key, undefined);
+});

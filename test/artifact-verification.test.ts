@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createApi } from '../src/api.js';
 import { Store } from '../src/storage.js';
@@ -14,8 +15,9 @@ test('artifact verification records scoped revision evidence and detects corrupt
     const conversation = store.createConversation(project.id, 'Source');
     const message = store.addMessage(project.id, conversation.id, 'assistant', '# Saved evidence');
     const artifact = store.createProjectArtifactFromMessage(project.id, conversation.id, message.id, 'create')!.artifact;
-    const app = createApi(store, 'artifact-verification-token-00000000000000000000');
-    const headers = { authorization: 'Bearer artifact-verification-token-00000000000000000000' };
+    const sessionValue = randomBytes(32).toString('hex');
+    const app = createApi(store, sessionValue);
+    const headers = { authorization: `Bearer ${sessionValue}` };
     const base = `/v1/projects/${project.id}/artifacts/${artifact.id}/versions/1`;
     assert.equal((await app.request(`${base}/verify`, { method: 'POST' })).status, 401);
     assert.equal((await app.request(`${base.replace(project.id, foreign.id)}/verify`, { method: 'POST', headers })).status, 404);
@@ -54,4 +56,41 @@ test('artifact verification routes publish the same response schema as the runti
   assert.ok('post' in verify && 'get' in latest);
   assert.deepEqual(verify.post.responses[200].content['application/json'].schema, artifactVerificationResponseSchema);
   assert.deepEqual(latest.get.responses[200].content['application/json'].schema, artifactVerificationResponseSchema);
+});
+
+test('stored verification evidence fails closed when malformed, inconsistent, oversized or misbound', async () => {
+  const store = new Store(':memory:');
+  try {
+    const project = store.createProject('Receipt integrity'), foreign = store.createProject('Foreign');
+    const conversation = store.createConversation(project.id, 'Source');
+    const message = store.addMessage(project.id, conversation.id, 'assistant', '# Evidence');
+    const artifact = store.createProjectArtifactFromMessage(project.id, conversation.id, message.id, 'create')!.artifact;
+    const receipt = store.verifyProjectArtifactVersion(project.id, artifact.id, 1)!;
+    const sessionValue = randomBytes(32).toString('hex');
+    const app = createApi(store, sessionValue), headers = { authorization: `Bearer ${sessionValue}` };
+    const route = `/v1/projects/${project.id}/artifacts/${artifact.id}/versions/1/verification`;
+    const update = store.db.prepare('UPDATE artifact_verifications SET receipt=? WHERE id=?');
+    // Simulate damaged database pages as well as valid JSON with invalid semantics.
+    store.db.exec('PRAGMA ignore_check_constraints=ON');
+    const variants = [
+      '{', ' '.repeat(4097), JSON.stringify({ ...receipt, projectId: foreign.id }),
+      JSON.stringify({ ...receipt, version: 2 }), JSON.stringify({ ...receipt, checkedAt: '2024-01-01T00:00:00.000Z' }),
+      JSON.stringify({ ...receipt, outcome: 'failed' }),
+      JSON.stringify({ ...receipt, checks: { ...receipt.checks, content: false } }),
+      JSON.stringify({ ...receipt, actualSha256: null }),
+      JSON.stringify({ ...receipt, extra: 'unexpected' })
+    ];
+    for (const value of variants) {
+      update.run(value, receipt.id);
+      assert.throws(() => store.getLatestArtifactVerification(project.id, artifact.id, 1), /ARTIFACT_VERIFICATION_CORRUPT/u);
+      const response = await app.request(route, { headers });
+      assert.equal(response.status, 500);
+      assert.deepEqual(await response.json(), { error: 'ARTIFACT_VERIFICATION_FAILED' });
+    }
+    update.run(JSON.stringify(receipt), receipt.id);
+    const response = await app.request(route, { headers });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).verification, receipt);
+    assert.equal((await app.request(route.replace(project.id, foreign.id), { headers })).status, 404);
+  } finally { store.close(); }
 });

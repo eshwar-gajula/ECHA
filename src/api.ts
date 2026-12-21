@@ -3140,8 +3140,10 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     if (!/^\d{1,7}$/u.test(text) || !Number.isSafeInteger(version) || version < 1 || version > 1_000_000) {
       return c.json({ error: 'INVALID_PROJECT_ARTIFACT_VERSION' }, 400);
     }
-    const verification = store.getLatestArtifactVerification(projectId, artifactId, version);
-    return verification ? c.json({ verification }) : c.json({ error: 'ARTIFACT_VERIFICATION_NOT_FOUND' }, 404);
+    try {
+      const verification = store.getLatestArtifactVerification(projectId, artifactId, version);
+      return verification ? c.json({ verification }) : c.json({ error: 'ARTIFACT_VERIFICATION_NOT_FOUND' }, 404);
+    } catch { return c.json({ error: 'ARTIFACT_VERIFICATION_FAILED' }, 500); }
   });
   app.get('/v1/projects/:projectId/artifacts/:artifactId/versions/:version', c => {
     const { projectId, artifactId } = c.req.param();
