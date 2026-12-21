@@ -4512,6 +4512,13 @@ export class Store {
       }
       if (conversation.deletedAt === null) {
         this.db.prepare('UPDATE conversations SET deleted_at=? WHERE project_id=? AND id=? AND deleted_at IS NULL').run(now, projectId, id);
+        // Replay frames contain provider output. Trash must remove them immediately,
+        // including from the next live backup, while preserving the chat transcript.
+        if (this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_stream_runs'").get()) {
+          this.db.prepare(`DELETE FROM chat_stream_runs WHERE
+            json_extract(CASE WHEN json_valid(scope) THEN scope ELSE '[]' END,'$[0]')=? AND
+            json_extract(CASE WHEN json_valid(scope) THEN scope ELSE '[]' END,'$[1]')=?`).run(projectId, id);
+        }
         this.db.prepare("UPDATE memory_capture_jobs SET status='skipped',reason='conversation-deleted',updated_at=? WHERE project_id=? AND conversation_id=? AND status IN ('queued','processing')")
           .run(now, projectId, id);
         this.scrubConversationEvents(projectId, id);
@@ -4521,7 +4528,7 @@ export class Store {
       const updated = this.getConversation(projectId, id);
       return updated ? { conversation: updated, purged: false } : undefined;
     });
-    if (result?.purged) this.checkpointAfterPurge();
+    if (result) this.checkpointAfterPurge();
     return result;
   }
 
@@ -4538,18 +4545,19 @@ export class Store {
     });
   }
 
-  /** Review only the simplest linked task: cancelled before execution, with no dependent records. */
-  conversationPurgeReview(projectId: string, id: string): { conversationId: string; task: { id: string; objective: string; revision: number; state: TaskState } | null;
+  /** Review a single terminal linked task whose only persisted history is its lifecycle. */
+  conversationPurgeReview(projectId: string, id: string): { conversationId: string; task: { id: string; objective: string; revision: number; state: TaskState; evidence: string | null } | null;
     eligible: boolean; reason: 'multiple-tasks' | 'cancel-first' | 'dependent-records' | 'unexpected-history' | null } | undefined {
     const conversation = this.getConversation(projectId, id);
     if (!conversation || !conversation.deletedAt || conversation.isTemporary) return undefined;
-    const tasks = this.db.prepare(`SELECT t.id,t.objective,t.revision,t.state FROM conversation_tasks ct JOIN tasks t ON t.id=ct.task_id
-      WHERE ct.conversation_id=? AND t.project_id=? ORDER BY t.id LIMIT 2`).all(id, projectId) as Array<{ id: string; objective: string; revision: number; state: TaskState }>;
+    const tasks = this.db.prepare(`SELECT t.id,t.objective,t.revision,t.state,substr(t.evidence,1,10000) AS evidence FROM conversation_tasks ct JOIN tasks t ON t.id=ct.task_id
+      WHERE ct.conversation_id=? AND t.project_id=? ORDER BY t.id LIMIT 2`).all(id, projectId) as Array<{ id: string; objective: string; revision: number; state: TaskState; evidence: string | null }>;
     const task = tasks[0] ?? null;
     const review = { conversationId: id, task, eligible: true, reason: null as 'multiple-tasks' | 'cancel-first' | 'dependent-records' | 'unexpected-history' | null };
     if (tasks.length > 1) return { ...review, task: null, eligible: false, reason: 'multiple-tasks' };
     if (!task) return review;
-    if (task.state !== 'cancelled' || task.revision !== 1) return { ...review, eligible: false, reason: 'cancel-first' };
+    if (task) { task.objective = redactSecrets(task.objective); if (task.evidence) task.evidence = redactSecrets(task.evidence); }
+    if (!['cancelled', 'completed', 'failed'].includes(task.state)) return { ...review, eligible: false, reason: 'cancel-first' };
     // Check all task references, including non-FK provenance columns. Unknown future tables
     // with a task reference must also block deletion rather than silently cascade.
     const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>;
@@ -4561,14 +4569,39 @@ export class Store {
       if (references.length && this.db.prepare(`SELECT 1 FROM ${quote(name)} WHERE ${references.map(column => `${quote(column.name)}=?`).join(' OR ')} LIMIT 1`)
         .get(...references.map(() => task.id))) return { ...review, eligible: false, reason: 'dependent-records' };
     }
-    const unexpected = this.db.prepare(`SELECT 1 FROM events e WHERE e.scope_id=? AND EXISTS(
-      SELECT 1 FROM json_tree(e.payload) j WHERE j.type='text' AND j.atom=?) AND COALESCE((
-        (e.type='task.created' AND json_extract(e.payload,'$.id')=?) OR
-        (e.type='task.transitioned' AND json_extract(e.payload,'$.id')=? AND json_extract(e.payload,'$.from')='queued'
-          AND json_extract(e.payload,'$.to')='cancelled') OR
-        (e.type='conversation.task-linked' AND json_extract(e.payload,'$.taskId')=? AND json_extract(e.payload,'$.conversationId')=?)),0)=0 LIMIT 1`)
-      .get(projectId, task.id, task.id, task.id, task.id, id);
-    return unexpected ? { ...review, eligible: false, reason: 'unexpected-history' } : review;
+    if (this.db.prepare('SELECT 1 FROM events WHERE scope_id=? LIMIT 1').get(task.id)) {
+      return { ...review, eligible: false, reason: 'unexpected-history' };
+    }
+    const events = this.db.prepare(`SELECT e.type,e.payload FROM events e WHERE e.scope_id=? AND EXISTS(
+      SELECT 1 FROM json_tree(e.payload) j WHERE j.type='text' AND j.atom=?) ORDER BY e.sequence LIMIT 1025`)
+      .all(projectId, task.id) as Array<{ type: string; payload: string }>;
+    let state: TaskState | undefined, revision = 0, linked = false;
+    const invalid = () => ({ ...review, eligible: false, reason: 'unexpected-history' as const });
+    if (events.length > 1024) return invalid();
+    for (const event of events) {
+      let payload: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(event.payload);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return invalid();
+        payload = parsed as Record<string, unknown>;
+      } catch { return invalid(); }
+      const keys = Object.keys(payload).sort().join(',');
+      if (event.type === 'task.created' && keys === 'id,state' && payload.id === task.id && payload.state === 'queued' && !state) {
+        state = 'queued';
+      } else if (event.type === 'conversation.task-linked' && keys === 'conversationId,messageId,taskId' &&
+          payload.taskId === task.id && payload.conversationId === id && !linked &&
+          this.db.prepare('SELECT 1 FROM conversation_tasks WHERE task_id=? AND conversation_id=? AND message_id=?').get(task.id, id, String(payload.messageId))) {
+        linked = true;
+      } else if (event.type === 'task.transitioned' && keys === 'from,id,revision,to' && payload.id === task.id && state &&
+          payload.from === state && payload.revision === revision + 1 && typeof payload.to === 'string' &&
+          transitions[state].includes(payload.to as TaskState)) {
+        state = payload.to as TaskState;
+        revision++;
+      } else return invalid();
+    }
+    // Moving to Trash scrubs conversation.task-linked events; the durable link is
+    // still verified by the scoped conversation_tasks query above.
+    return state === task.state && revision === task.revision ? review : invalid();
   }
 
   permanentlyDeleteConversation(projectId: string, id: string, confirmId: string,
@@ -4588,7 +4621,7 @@ export class Store {
         if (!review?.eligible || !review.task || review.task.id !== linkedTask.id || review.task.revision !== linkedTask.revision) return 'review-conflict' as const;
         this.db.prepare(`DELETE FROM events WHERE scope_id=? AND type IN ('task.created','task.transitioned')
           AND json_extract(payload,'$.id')=?`).run(projectId, linkedTask.id);
-        this.db.prepare('DELETE FROM tasks WHERE project_id=? AND id=? AND revision=? AND state=\'cancelled\'')
+        this.db.prepare("DELETE FROM tasks WHERE project_id=? AND id=? AND revision=? AND state IN ('cancelled','completed','failed')")
           .run(projectId, linkedTask.id, linkedTask.revision);
       } else if (linkedTask) return 'review-conflict' as const;
       this.purgeConversationData(projectId, id);

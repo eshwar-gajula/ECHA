@@ -159,5 +159,7 @@ export function specialistAllowsTool(role: SpecialistRole, toolName: string): bo
   if (toolName === 'workspace_proposePatch' || toolName === 'workspace_proposeEdit' || toolName === 'workspace_proposeCreate') return profile.patchProposal;
   if (toolName === 'skill_loadResources') return profile.skillRead;
   if (toolName.startsWith('mcp_tool_')) return profile.mcpRead;
-  return profile.workspaceRead && ['workspace_listFiles', 'workspace_searchText', 'workspace_searchSymbols', 'workspace_readText', 'workspace_instructions', 'workspace_lintSources', 'workspace_validateSources', 'workspace_buildSources'].includes(toolName);
+  return profile.workspaceRead && ['workspace_listFiles', 'workspace_searchText', 'workspace_searchSymbols', 'workspace_findReferences', 'workspace_readText', 'workspace_instructions', 'workspace_lintSources', 'workspace_validateSources', 'workspace_buildSources'].includes(toolName) ||
+    toolName === 'workspace_proposeRenameFile' && profile.patchProposal ||
+    toolName === 'workspace_previewRename' && profile.patchProposal;
 }

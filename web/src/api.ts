@@ -123,7 +123,7 @@ export const MAX_VISION_IMAGES = 4;
 export const MAX_VISION_TOTAL_BYTES = 8_000_000;
 export const MAX_ENGINEERING_TASK_CHARACTERS = 10_000;
 export type ConversationView = 'active' | 'archived' | 'trash' | 'temporary';
-export type ConversationPurgeReview = { conversationId: string; task: { id: string; objective: string; revision: number; state: string } | null;
+export type ConversationPurgeReview = { conversationId: string; task: { id: string; objective: string; revision: number; state: string; evidence: string | null } | null;
   eligible: boolean; reason: 'multiple-tasks' | 'cancel-first' | 'dependent-records' | 'unexpected-history' | null };
 export type ConversationMode = 'chat' | 'engineering' | 'research' | 'computer' | 'personal-agent';
 export type Conversation = { id: string; projectId: string; title: string; parentId: string | null; createdAt: string;

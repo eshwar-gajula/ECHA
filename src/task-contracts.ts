@@ -185,7 +185,7 @@ export const permanentConversationPurgeSchema = Type.Object({ confirmId: nonblan
 }, { additionalProperties: false });
 export const conversationPurgeReviewSchema = Type.Object({ conversationId: nonblank(128),
   task: Type.Union([Type.Null(), Type.Object({ id: nonblank(128), objective: Type.String({ maxLength: MAX_TASK_OBJECTIVE_LENGTH }),
-    revision: Type.Integer({ minimum: 0 }), state: Type.String() }, { additionalProperties: false })]),
+    revision: Type.Integer({ minimum: 0 }), state: Type.String(), evidence: Type.Union([Type.String({ maxLength: 10000 }), Type.Null()]) }, { additionalProperties: false })]),
   eligible: Type.Boolean(), reason: Type.Union([Type.Null(), ...['multiple-tasks', 'cancel-first', 'dependent-records', 'unexpected-history'].map(reason => Type.Literal(reason))])
 }, { additionalProperties: false });
 const messageRole = Type.Union([Type.Literal('user'), Type.Literal('assistant'), Type.Literal('system')]);
@@ -1052,7 +1052,7 @@ export function generateGatewayOpenApi() {
       [`${root}/conversations/{conversationId}/permanent`]: {
         parameters: [...projectParams, pathParameter('conversationId')],
         delete: { operationId: 'permanentlyDeleteConversation', requestBody: jsonBody(permanentConversationPurgeSchema),
-          description: 'Requires confirmId to equal the path conversation ID. A linked task requires its exact ID and revision from purge review. Only tasks cancelled before execution with no dependent records are eligible. Other tasks return 409. Independent branch and edit copies remain and must be purged separately. Physical deletion from SQLite backups, snapshots, or retained WAL pages is not guaranteed.',
+          description: 'Requires confirmId to equal the path conversation ID. A linked task requires its exact ID and revision from purge review. Only terminal tasks with no dependent records and a verified lifecycle-only history are eligible. Other tasks return 409. Independent branch and edit copies remain and must be purged separately. Physical deletion from SQLite backups, snapshots, or retained WAL pages is not guaranteed.',
           responses: { 204: { description: 'Conversation purged from the live database; repeated purge is idempotent' }, ...errors(400, 404, 409, 413) } }
       },
       [`${root}/conversations/{conversationId}/purge-review`]: {

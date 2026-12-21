@@ -28,6 +28,8 @@ export type ProviderConfig = { id: string; kind: ProviderKind; baseUrl: string; 
   ollamaOptions?: OllamaGenerationOptions; modelCapabilities?: Record<string, ModelCapabilityDeclaration>;
   catalogProbeTimeoutMs?: number };
 export type Model = { id: string; providerId: string; kind: ProviderKind; capabilities?: ModelCapability[]; reasoningEfforts?: ReasoningEffort[]; structuredToolFallback?: boolean; capabilitySource?: CapabilitySource;
+  /** Installed Ollama manifest identity, obtained from the local tags endpoint. */
+  localModelDigest?: string;
   /** Runtime-only evidence on automatic selections. Catalog responses never include this field. */
   routingCapabilityEvidence?: { source: 'explicit-native-probe'; checkedAt: string } };
 export type Probe = { providerId: string; status: 'available' | 'auth-required' | 'unavailable'; models: Model[]; health?: CatalogHealth };
@@ -68,6 +70,10 @@ export function localInferenceResource(baseUrl: string): string {
 function isLoopbackLocalProvider(config: ProviderConfig): boolean {
   if (config.kind !== 'local') return false;
   try { localInferenceResource(config.baseUrl); return true; } catch { return false; }
+}
+
+function isOllamaProvider(config: ProviderConfig): boolean {
+  return config.kind === 'local' && (['ollama', 'ollama-custom'].includes(config.id) || !!config.ollamaOptions);
 }
 
 /** Extract only bounded numeric usage from provider responses. */
@@ -285,7 +291,7 @@ function satisfiesCapabilities(model: Model, requirement: CapabilityRequirement)
 }
 
 function capabilityMatchScore(model: Model, requirement: CapabilityRequirement): number {
-  return model.capabilities && satisfiesCapabilities(model, requirement) ? 0 : 1;
+  return model.capabilities && satisfiesCapabilities(model, requirement) ? (model.routingCapabilityEvidence ? -1 : 0) : 1;
 }
 
 export class ProviderAttemptLimitError extends Error {
@@ -494,30 +500,50 @@ export class ModelRegistry {
   private readonly ollamaCapabilityCache = new Map<string, { checkedAt: number; capabilities?: ModelCapability[]; remote: boolean }>();
   private readonly observedRouting = new ObservedModelRouting();
   private readonly capabilityProbeScope = new AsyncLocalStorage<{ providerId: string; modelId: string }>();
-  private readonly capabilityEvidence = new Map<string, { checkedAt: number; report: ModelCapabilityReport }>();
+  private requireOllamaIdentity = false;
+  private readonly capabilityEvidence = new Map<string, { checkedAt: number; report: ModelCapabilityReport; binding?: string }>();
   private capabilityHistory?: (providerId: string, modelId: string, privacy: Privacy, binding: string) => unknown;
+  private hasCapabilityHistory?: () => boolean;
 
   /** Bind reusable probe evidence to the configured endpoint and credentials. */
-  capabilityBinding(providerId: string): string | undefined {
+  capabilityBinding(providerId: string, model?: Model): string | undefined {
     const config = this.configs.find(item => item.id === providerId);
     if (!config) return undefined;
-    return createHash('sha256').update(JSON.stringify([config.kind, config.baseUrl, config.protocol ?? null,
-      config.apiKey ?? null, config.ollamaOptions ?? null, config.modelCapabilities ?? null])).digest('hex');
+    if (isOllamaProvider(config) && !model?.localModelDigest) return undefined;
+    const identity = [config.kind, config.baseUrl, config.protocol ?? null,
+      config.apiKey ?? null, config.ollamaOptions ?? null, config.modelCapabilities ?? null];
+    if (model?.localModelDigest) identity.push(model.localModelDigest);
+    return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
   }
 
-  setCapabilityHistory(lookup: (providerId: string, modelId: string, privacy: Privacy, binding: string) => unknown): void {
+  /** Resolve the current identity before reading or saving reusable probe evidence. */
+  async resolveCapabilityBinding(providerId: string, modelId: string, signal: AbortSignal): Promise<string | undefined> {
+    const config = this.configs.find(item => item.id === providerId);
+    if (!config) return undefined;
+    if (!isOllamaProvider(config)) return this.capabilityBinding(providerId);
+    this.requireOllamaIdentity = true;
+    const catalog = (await this.discoverProviders([config], true, signal)).find(item => item.providerId === providerId);
+    return this.capabilityBinding(providerId, catalog?.models.find(item => item.id === modelId));
+  }
+
+  setCapabilityHistory(lookup: (providerId: string, modelId: string, privacy: Privacy, binding: string) => unknown, hasRecords?: () => boolean): void {
     this.capabilityHistory = lookup;
+    this.hasCapabilityHistory = hasRecords;
   }
 
   /** Apply recent explicit native protocol checks to automatic routing only. */
   private withCapabilityEvidence(model: Model, privacy: Privacy, operation = 'chat'): Model {
     const key = JSON.stringify([privacy, model.providerId, model.id]);
     let evidence = this.capabilityEvidence.get(key);
+    const currentBinding = this.capabilityBinding(model.providerId, model);
+    if (!currentBinding || (evidence && evidence.binding !== currentBinding)) {
+      this.capabilityEvidence.delete(key);
+      evidence = undefined;
+    }
     if (!evidence) {
-      const binding = this.capabilityBinding(model.providerId);
-      const report = binding && this.capabilityHistory ? recentCapabilityReport(this.capabilityHistory(model.providerId, model.id, privacy, binding)) : null;
+      const report = currentBinding && this.capabilityHistory ? recentCapabilityReport(this.capabilityHistory(model.providerId, model.id, privacy, currentBinding)) : null;
       if (!report) return model;
-      evidence = { checkedAt: Date.parse(report.checkedAt), report };
+      evidence = { checkedAt: Date.parse(report.checkedAt), report, binding: currentBinding };
     }
     if (Date.now() - evidence.checkedAt > 15 * 60_000) { this.capabilityEvidence.delete(key); return model; }
     const capabilities = new Set<ModelCapability>(model.capabilities ?? ['chat']);
@@ -536,9 +562,11 @@ export class ModelRegistry {
   async verifyCapabilities(privacy: Privacy, providerId: string, modelId: string, signal: AbortSignal): Promise<ModelCapabilityReport> {
     const config = this.configs.find(item => item.id === providerId && (privacy !== 'local-only' || isLoopbackLocalProvider(item)));
     if (!config) throw new Error('MODEL_UNAVAILABLE_OR_FORBIDDEN');
+    if (isOllamaProvider(config)) this.requireOllamaIdentity = true;
     const catalogs = await this.discoverProviders([config], false, signal);
     const catalog = catalogs.find(item => item.providerId === providerId && item.status === 'available');
-    if (!catalog?.models.some(item => item.id === modelId)) throw new Error('MODEL_UNAVAILABLE_OR_FORBIDDEN');
+    const model = catalog?.models.find(item => item.id === modelId);
+    if (!model) throw new Error('MODEL_UNAVAILABLE_OR_FORBIDDEN');
     const report = await this.capabilityProbeScope.run({ providerId, modelId }, () => inspectModelCapabilities({
       chat: (messages, format) => this.chat(privacy, messages, modelId, providerId, signal, format),
       stream: messages => this.streamChat(privacy, messages, modelId, signal, providerId),
@@ -547,7 +575,7 @@ export class ModelRegistry {
     signal.throwIfAborted();
     const key = JSON.stringify([privacy, providerId, modelId]);
     this.capabilityEvidence.delete(key);
-    this.capabilityEvidence.set(key, { checkedAt: Date.now(), report });
+    this.capabilityEvidence.set(key, { checkedAt: Date.now(), report, binding: this.capabilityBinding(providerId, model) });
     if (this.capabilityEvidence.size > 256) this.capabilityEvidence.delete(this.capabilityEvidence.keys().next().value!);
     return report;
   }
@@ -638,7 +666,7 @@ export class ModelRegistry {
    * reasoning-effort levels, so those are never inferred here.
    */
   private async discoverOllamaCapabilities(config: ProviderConfig, models: Model[], signal?: AbortSignal): Promise<Model[]> {
-    if (config.kind !== 'local' || (!['ollama', 'ollama-custom'].includes(config.id) && !config.ollamaOptions)) return models;
+    if (!isOllamaProvider(config)) return models;
     if (!/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?(?:\/v1)?\/?$/u.test(config.baseUrl)) return [];
     let origin: string;
     try { origin = new URL(config.baseUrl).origin; } catch { return []; }
@@ -650,11 +678,32 @@ export class ModelRegistry {
       .sort((a, b) => Number(b.capabilitySource === 'operator-declared') - Number(a.capabilitySource === 'operator-declared')).slice(0, 32);
     const local = new Set<Model>();
     const operation = combinedSignal(signal, this.probeTimeoutMs);
+    // Tags can be reassigned. Bind diagnostic evidence to the installed manifest
+    // digest and invalidate cached show metadata when that digest changes.
+    const digests = new Map<string, string>();
+    if (this.requireOllamaIdentity || (this.capabilityHistory && (this.hasCapabilityHistory?.() ?? true))) try {
+      const response = await abortable(this.fetcher(`${origin}/api/tags`, { signal: operation, redirect: 'error' }), operation);
+      if (response.ok) {
+        const body = await boundedJson(response, operation, MAX_MODEL_CATALOG_BYTES);
+        if (isJsonObject(body) && Array.isArray(body.models) && body.models.length <= MAX_PROVIDER_MODELS) {
+          const duplicates = new Set<string>();
+          for (const entry of body.models) {
+            if (!isJsonObject(entry) || typeof entry.name !== 'string' || entry.name.length > MAX_MODEL_ID_LENGTH ||
+                typeof entry.digest !== 'string' || !/^[a-f0-9]{64}$/iu.test(entry.digest)) continue;
+            if (digests.has(entry.name)) duplicates.add(entry.name);
+            else digests.set(entry.name, entry.digest.toLowerCase());
+          }
+          for (const name of duplicates) digests.delete(name);
+        }
+      } else void response.body?.cancel().catch(() => {});
+    } catch { signal?.throwIfAborted(); }
     for (let index = 0; index < candidates.length; index += 8) {
       signal?.throwIfAborted();
       if (operation.aborted) break;
       await Promise.all(candidates.slice(index, index + 8).map(async model => {
-        const key = JSON.stringify([origin, model.id]);
+        const digest = digests.get(model.id) ?? digests.get(`${model.id}:latest`);
+        if (digest) model.localModelDigest = digest;
+        const key = JSON.stringify([origin, model.id, digest ?? null]);
         const cached = this.ollamaCapabilityCache.get(key);
         if (cached && Date.now() - cached.checkedAt < 30_000) {
           if (!cached.remote) {
@@ -797,7 +846,11 @@ export class ModelRegistry {
     signal?.throwIfAborted();
     return Promise.all(configs.map(async config => {
       const cached = this.cache.get(config.id);
-      if (!force && cached && Date.now() - cached.checkedAt < 30_000) return cached.probe;
+      // A mutable Ollama tag may be reassigned during the catalog cache window.
+      // Refresh identity before reusing diagnostic evidence for automatic routing.
+      const needsIdentity = isOllamaProvider(config) && (this.requireOllamaIdentity ||
+        !!this.capabilityHistory && (this.hasCapabilityHistory?.() ?? true));
+      if (!force && !needsIdentity && cached && Date.now() - cached.checkedAt < 30_000) return cached.probe;
       const probe = await this.probe(config, signal);
       signal?.throwIfAborted();
       this.cache.set(config.id, { checkedAt: Date.now(), probe });

@@ -3704,8 +3704,10 @@ export function App() {
                     {purgeReviewQuery.isError && <p role="alert">Could not review this conversation. <button className="text-button" type="button" onClick={() => void purgeReviewQuery.refetch()}>Retry review</button></p>}
                     {purgeReviewQuery.data?.task && <p className="help-text">Linked task {purgeReviewQuery.data.task.id}: {purgeReviewQuery.data.task.objective} ({purgeReviewQuery.data.task.state}).
                       {purgeReviewQuery.data.eligible && ' Confirming also permanently deletes this task.'}</p>}
+                    {purgeReviewQuery.data?.task?.evidence && <details><summary>Review saved task evidence</summary><p className="help-text">{purgeReviewQuery.data.task.evidence}</p></details>}
+                    {purgeReviewQuery.data?.task && purgeReviewQuery.data.eligible && purgeReviewQuery.data.task.revision > 1 && <p className="help-text">This removes the task record and saved evidence from ECHA. It cannot recall data already sent to a provider or undo external actions.</p>}
                     {purgeReviewQuery.data && !purgeReviewQuery.data.eligible && <p role="alert">{purgeReviewQuery.data.reason === 'cancel-first'
-                      ? 'Only tasks cancelled directly from the queue can be deleted here. Cancel a queued task in Tasks, then refresh this review. Tasks that already ran need a separate retention workflow.'
+                      ? 'The task must be completed, failed or cancelled before deletion. Review its state in Tasks, then refresh this review.'
                       : 'This task has dependent records or history that cannot be safely deleted here. The conversation remains in Trash.'}
                       <button className="text-button" type="button" onClick={() => void purgeReviewQuery.refetch()}>Refresh review</button></p>}
                     <div className="conversation-action-buttons">

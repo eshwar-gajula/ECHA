@@ -53,6 +53,36 @@ function fixture(calls: Array<{ url: string; body?: any }>): typeof fetch {
   }) as typeof fetch;
 }
 
+test('Ollama capability evidence follows the installed digest across tag replacement', async () => {
+  const store = new Store(':memory:');
+  const config: ProviderConfig = { id: 'ollama', kind: 'local', baseUrl: 'http://127.0.0.1:9999/v1' };
+  let digest = 'a'.repeat(64), replaceDuringProbe = false;
+  const base = fixture([]);
+  const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/api/tags') return Response.json({ models: [{ name: 'selected', digest }] });
+    if (path === '/api/show') return Response.json({ capabilities: ['completion'] });
+    if (replaceDuringProbe && init?.body) digest = 'c'.repeat(64);
+    return base(input, init);
+  }) as typeof fetch;
+  const registry = new ModelRegistry([config], fetcher), app = createApi(store, token, registry);
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const body = JSON.stringify({ privacy: 'local-only', providerId: 'ollama', modelId: 'selected', consent: true });
+  const query = new URLSearchParams({ privacy: 'local-only', providerId: 'ollama', modelId: 'selected' });
+  try {
+    assert.equal((await app.request('/v1/models/capability-check', { method: 'POST', headers, body })).status, 200);
+    assert.equal((await registry.select('local-only', undefined, undefined, 'tools')).model.id, 'selected');
+    const catalog = await (await app.request('/v1/models', { headers })).text();
+    assert.ok(!catalog.includes(digest), 'manifest identity stays internal');
+    digest = 'b'.repeat(64);
+    await assert.rejects(registry.select('local-only', undefined, undefined, 'tools'), /NO_AVAILABLE_MODEL/u);
+    const history = await (await app.request(`/v1/models/capability-check?${query}`, { headers })).json() as { report: unknown };
+    assert.equal(history.report, null);
+    replaceDuringProbe = true;
+    assert.equal((await app.request('/v1/models/capability-check', { method: 'POST', headers, body })).status, 502);
+  } finally { await app.dispose(); registry.dispose(); store.close(); }
+});
+
 test('explicit authenticated capability check exercises exact native route and persists only safe metadata', async () => {
   const store = new Store(':memory:');
   const calls: Array<{ url: string; body?: any }> = [];
@@ -161,7 +191,8 @@ test('concurrent checks are rejected and canceled checks never persist', async (
   const controller = new AbortController();
   let resume!: () => void;
   const pending = new Promise<void>(resolve => { resume = resolve; });
-  const registry = { verifyCapabilities: async () => { await pending; controller.signal.throwIfAborted(); throw new Error('unexpected'); } } as unknown as ModelRegistry;
+  const registry = { resolveCapabilityBinding: async () => undefined,
+    verifyCapabilities: async () => { await pending; controller.signal.throwIfAborted(); throw new Error('unexpected'); } } as unknown as ModelRegistry;
   try {
     const first = diagnostics.verify(registry, 'local-only', 'local', 'selected', controller.signal);
     await assert.rejects(diagnostics.verify(registry, 'local-only', 'local', 'selected', controller.signal), /CAPABILITY_PROBE_BUSY/u);

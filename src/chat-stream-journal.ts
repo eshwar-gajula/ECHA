@@ -42,12 +42,24 @@ export class ChatStreamJournal {
       WHERE scope=? AND id=? AND expires_at>?`).get(scope, id, this.now()) as Run | undefined;
   }
   private prune() {
+    this.abortRemovedRuns();
     const expired = this.db.prepare('SELECT scope,id FROM chat_stream_runs WHERE expires_at<=?')
       .all(this.now()) as Array<{ scope: string; id: string }>;
     for (const row of expired) {
       this.controllers.get(this.key(row.scope, row.id))?.abort();
       this.controllers.delete(this.key(row.scope, row.id));
       this.db.prepare('DELETE FROM chat_stream_runs WHERE scope=? AND id=?').run(row.scope, row.id);
+    }
+  }
+
+  /** Abort local provider streams whose durable rows were removed by a privacy purge.
+   * Other gateway processes discover the same removal on their next maintenance tick. */
+  abortRemovedRuns(): void {
+    for (const [key, controller] of this.controllers) {
+      const [scope, id] = JSON.parse(key) as [string, string];
+      if (this.db.prepare('SELECT 1 FROM chat_stream_runs WHERE scope=? AND id=?').get(scope, id)) continue;
+      controller.abort(new Error('CHAT_RUN_REMOVED'));
+      this.controllers.delete(key);
     }
   }
 

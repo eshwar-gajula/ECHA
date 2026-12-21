@@ -148,6 +148,7 @@ export class ModelCapabilityHistory {
     }
     return this.routeKeys.has(this.key(providerId, modelId, privacy, binding)) ? this.get(providerId, modelId, privacy, binding) : null;
   }
+  hasRecords(): boolean { return !!this.db.prepare('SELECT 1 FROM model_capability_history LIMIT 1').get(); }
   record(providerId: string, modelId: string, privacy: string, report: ModelCapabilityReport, binding?: string): void {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -171,14 +172,18 @@ export class ModelCapabilityDiagnostics {
   routingEvidence(providerId: string, modelId: string, privacy: Privacy, binding: string) {
     return this.history.routingEvidence(providerId, modelId, privacy, binding);
   }
+  hasRecords() { return this.history.hasRecords(); }
   async verify(registry: ModelRegistry, privacy: Privacy, providerId: string, modelId: string, parent: AbortSignal) {
     if (this.active) throw new Error('CAPABILITY_PROBE_BUSY');
     this.active = true;
     try {
       const signal = AbortSignal.any([parent, AbortSignal.timeout(90_000)]);
+      const binding = await registry.resolveCapabilityBinding(providerId, modelId, signal);
       const result = await registry.verifyCapabilities(privacy, providerId, modelId, signal);
       parent.throwIfAborted();
-      this.history.record(providerId, modelId, privacy, result, registry.capabilityBinding(providerId));
+      const currentBinding = await registry.resolveCapabilityBinding(providerId, modelId, signal);
+      if (binding !== currentBinding) throw new Error('CAPABILITY_MODEL_CHANGED');
+      if (binding) this.history.record(providerId, modelId, privacy, result, binding);
       return result;
     } finally { this.active = false; }
   }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { LoaderCircle, Square, Trash2, Volume2 } from 'lucide-react';
+import { Download, LoaderCircle, Square, Trash2, Volume2 } from 'lucide-react';
 import { Button } from './button';
 import { localSpeechPlayback } from '../voice/speech-playback';
 import { listLocalSpeakers, routeLocalSpeaker, type LocalSpeaker } from '../voice/speaker-devices';
@@ -7,6 +7,8 @@ import { createSpeechOutputTiming } from '../voice/speech-output-timing';
 import { releaseSpeechOutput } from '../voice/speech-output-lifetime';
 import { LOCAL_SPEECH_REVIEW_SECTION_CHARACTERS, speechSections } from '../voice/speech-sections';
 import { canResumeSpeechSequence, nextSpeechSection } from '../voice/speech-sequence';
+import { repeatSeekTarget, speechRepeatRange, type SpeechRepeatRange } from '../voice/speech-repeat';
+import { applySpeechPlaybackSpeed, SPEECH_PLAYBACK_SPEEDS, speechPlaybackSpeed, type SpeechPlaybackSpeed } from '../voice/speech-playback-speed';
 import './local-speech-output.css';
 import { createLocalSpeechOutput, encodePcm16Wav, toSpeechText, MAX_LOCAL_SPEECH_OUTPUT_CHARACTERS,
   type LocalSpeechOutput, type LocalSpeechOutputProgress } from '../voice/local-speech-output';
@@ -38,6 +40,12 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
   const [speakers, setSpeakers] = useState<LocalSpeaker[]>([]);
   const [speakerStatus, setSpeakerStatus] = useState('');
   const [routedUrl, setRoutedUrl] = useState<string | null>(null);
+  const [audioDuration, setAudioDuration] = useState<number | null>(null);
+  const [repeatStart, setRepeatStart] = useState('0');
+  const [repeatEnd, setRepeatEnd] = useState('');
+  const [repeatRange, setRepeatRange] = useState<SpeechRepeatRange | null>(null);
+  const repeatRef = useRef<SpeechRepeatRange | null>(null);
+  const [playbackSpeed, setPlaybackSpeed] = useState<SpeechPlaybackSpeed>(1);
   const speakerRef = useRef('');
   const speakerRequest = useRef(0);
   const timing = useRef<ReturnType<typeof createSpeechOutputTiming> | null>(null);
@@ -59,6 +67,34 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
   }, [spokenText, tooLong]);
   const selectedSection = sections[sectionIndex] ?? sections[0];
   const speechInput = tooLong ? selectedSection : spokenText;
+  const validRepeat = audioDuration === null ? null : speechRepeatRange(repeatStart, repeatEnd, audioDuration);
+
+  useLayoutEffect(() => {
+    if (audioUrl && audioRef.current) applySpeechPlaybackSpeed(audioRef.current, playbackSpeed);
+  }, [audioUrl, playbackSpeed]);
+
+  function resetRepeat() {
+    repeatRef.current = null; setRepeatRange(null); setAudioDuration(null); setRepeatStart('0'); setRepeatEnd('');
+  }
+
+  useEffect(() => {
+    if (!repeatRange || !audioUrl) return;
+    const player = audioRef.current;
+    if (!player) return;
+    let frame = 0;
+    const tick = () => {
+      const range = repeatRef.current;
+      if (!range || player.paused) return;
+      const target = repeatSeekTarget(player.currentTime, range);
+      if (target !== null) player.currentTime = target;
+      frame = requestAnimationFrame(tick);
+    };
+    const start = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(tick); };
+    const pause = () => cancelAnimationFrame(frame);
+    player.addEventListener('play', start); player.addEventListener('pause', pause);
+    if (!player.paused) start();
+    return () => { pause(); player.removeEventListener('play', start); player.removeEventListener('pause', pause); };
+  }, [repeatRange, audioUrl]);
 
   async function refreshSpeakers() {
     const request = ++speakerRequest.current;
@@ -131,6 +167,7 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
   }
 
   function clearAudio() {
+    resetRepeat();
     timing.current = null; setTimingResult(null);
     releaseSpeechOutput({ session: null, player: audioRef.current, url: audioUrlRef.current,
       stopped: localSpeechPlayback.stopped, revoke: url => URL.revokeObjectURL(url) });
@@ -195,6 +232,8 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
 
   useLayoutEffect(() => {
     // A changed answer or connection must never retain audio from the old one.
+    resetRepeat();
+    setPlaybackSpeed(1);
     timing.current = null; setTimingResult(null);
     setBusy(false); setStatus(''); setError(''); setAudioUrl(null); setSectionIndex(0); setSectionNumber('1'); setSequenceActive(false); setSequencePaused(false);
     const release = () => {
@@ -210,10 +249,12 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
     const onHidden = () => {
       if (document.visibilityState !== 'hidden') return;
       const hadAudio = !!sessionRef.current || !!audioUrlRef.current;
+      resetRepeat();
       release();
       if (hadAudio) { setBusy(false); setAudioUrl(null); setSequenceActive(false); setSequencePaused(false); setTimingResult(null); setError(''); setStatus('Local speech stopped and audio discarded when this page was hidden.'); }
     };
     const onPageHide = () => {
+      resetRepeat();
       release();
       setBusy(false); setAudioUrl(null); setSequenceActive(false); setSequencePaused(false); setTimingResult(null); setError(''); setStatus('');
     };
@@ -266,7 +307,18 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
     {error && <div className="local-speech-error" role="alert">{error}{/unavailable/i.test(error) && <small>One-time setup on the ECHA host: <code>pnpm --dir web exec node scripts/install-local-tts.mjs</code></small>}</div>}
     {tooLong && !sections.length && <span className="local-speech-status">This answer is too large to prepare for local speech.</span>}
     {audioUrl && <div className="local-speech-player">
-      <audio key={audioUrl} ref={audioRef} controls={routedUrl === audioUrl} preload="none" src={audioUrl} aria-label="Generated speech for this ECHA answer"
+      <audio key={audioUrl} ref={audioRef} controls={routedUrl === audioUrl} preload="metadata" src={audioUrl} aria-label="Generated speech for this ECHA answer"
+        onRateChange={event => {
+          const player = event.currentTarget, speed = speechPlaybackSpeed(player.playbackRate);
+          if (speed !== null) setPlaybackSpeed(speed);
+          else applySpeechPlaybackSpeed(player, playbackSpeed);
+        }}
+        onLoadedMetadata={event => {
+          const duration = event.currentTarget.duration;
+          if (Number.isFinite(duration) && duration >= .25) {
+            setAudioDuration(duration); setRepeatEnd((Math.floor(duration * 1000) / 1000).toString());
+          }
+        }}
         onPlay={event => {
           localSpeechPlayback.start(event.currentTarget);
           if (!event.currentTarget.paused) {
@@ -283,6 +335,10 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
         onEnded={event => {
           localSpeechPlayback.stopped(event.currentTarget);
           if (audioRef.current !== event.currentTarget) return;
+          if (repeatRef.current) {
+            const player = event.currentTarget; player.currentTime = repeatRef.current.start;
+            void player.play().catch(() => setStatus('Repeat playback was blocked. Press play to continue.')); return;
+          }
           const current = sequenceRef.current;
           if (current === null || current !== sectionIndex) return;
           const next = nextSpeechSection(current, sectionIndex, sections.length);
@@ -290,6 +346,28 @@ export function LocalSpeechOutput({ text, apiToken }: { text: string; apiToken: 
           sequenceRef.current = next; setSectionIndex(next); setSectionNumber(String(next + 1));
           void generate(sections[next], true);
         }} />
+      <label className="local-speech-speed">Playback speed <select value={playbackSpeed} onChange={event => {
+        const speed = speechPlaybackSpeed(event.target.value);
+        if (speed !== null) setPlaybackSpeed(speed);
+      }}>{SPEECH_PLAYBACK_SPEEDS.map(speed => <option key={speed} value={speed}>{speed}×{speed === 1 ? ' (normal)' : ''}</option>)}</select></label>
+      {audioDuration !== null && <details className="local-speech-privacy" onToggle={event => {
+        if (!event.currentTarget.open) { repeatRef.current = null; setRepeatRange(null); }
+      }}><summary>Repeat a passage</summary>
+        <div className="local-speech-repeat">
+          <label>Start in seconds <input type="number" min="0" max={audioDuration} step="0.001" value={repeatStart} disabled={!!repeatRange} onChange={event => setRepeatStart(event.target.value)} /></label>
+          <label>End in seconds <input type="number" min="0" max={audioDuration} step="0.001" value={repeatEnd} disabled={!!repeatRange} onChange={event => setRepeatEnd(event.target.value)} /></label>
+          {!validRepeat && <p role="status">Choose at least 0.25 seconds within this audio.</p>}
+          <Button variant="outline" size="sm" disabled={!validRepeat && !repeatRange} onClick={() => {
+            if (repeatRef.current) { repeatRef.current = null; setRepeatRange(null); return; }
+            if (!validRepeat || !audioRef.current) return;
+            stopSequence(); repeatRef.current = validRepeat; setRepeatRange(validRepeat);
+            audioRef.current.currentTime = validRepeat.start;
+          }}>{repeatRange ? 'Stop repeating' : 'Repeat selected passage'}</Button>
+        </div>
+      </details>}
+      <a className="local-speech-download" href={audioUrl} download={tooLong ? `echa-speech-section-${sectionIndex + 1}.wav` : 'echa-speech.wav'}>
+        <Download aria-hidden="true" /> Download WAV
+      </a>
       <Button variant="ghost" size="sm" type="button" onClick={() => { stopSequence(); clearAudio(); setStatus('Generated audio discarded from this browser.'); }}>
         <Trash2 aria-hidden="true" /><span>Discard audio</span>
       </Button>

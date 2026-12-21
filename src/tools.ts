@@ -17,6 +17,8 @@ import { isSecurityReviewPath, reviewSource } from './secure-code-review.js';
 import { assertProjectCapability } from './project-permissions.js';
 import { captureWorkspaceInstructions, discoverWorkspaceInstructions, workspaceInstructionFingerprint } from './workspace-instructions.js';
 import { searchWorkspaceSymbols, validWorkspaceSymbolSearch } from './workspace-symbol-index.js';
+import { searchWorkspaceReferences, validWorkspaceReferenceSearch } from './workspace-reference-index.js';
+import { previewWorkspaceRename, validWorkspaceRenamePreview } from './workspace-rename-preview.js';
 
 export type Grant = { projectId: string; scopes: string[]; expiresAt: string };
 export type ToolDefinition<Input, Output> = {
@@ -163,6 +165,24 @@ export class ToolRegistry {
       throw error;
     }
   }
+}
+
+export function registerWorkspaceRenameTool(registry: ToolRegistry, identity: WorkspaceDirectoryIdentity,
+  nativeWorkspace: { capability: NativeWorkspaceRoot; addon: NativeWorkspaceAddon }): void {
+  registry.register({
+    id: 'workspace.previewRename', scope: 'workspace.read', sideEffect: false, persistResult: false,
+    validate: validWorkspaceRenamePreview,
+    run: (input, signal) => previewWorkspaceRename(identity, nativeWorkspace.capability, nativeWorkspace.addon, input, signal)
+  });
+}
+
+export function registerWorkspaceReferenceTool(registry: ToolRegistry, identity: WorkspaceDirectoryIdentity,
+  nativeWorkspace: { capability: NativeWorkspaceRoot; addon: NativeWorkspaceAddon }): void {
+  registry.register({
+    id: 'workspace.findReferences', scope: 'workspace.read', sideEffect: false, persistResult: false,
+    validate: validWorkspaceReferenceSearch,
+    run: (input, signal) => searchWorkspaceReferences(identity, nativeWorkspace.capability, nativeWorkspace.addon, input, signal)
+  });
 }
 
 /** Search declaration metadata from a fresh, native-captured local workspace. */

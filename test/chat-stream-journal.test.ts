@@ -208,6 +208,59 @@ test('permanent conversation deletion removes journal data and prevents replay',
   } finally { await app.dispose(); store.close(); }
 });
 
+test('trash removes replay frames immediately and aborts only matching active runs', async () => {
+  const store = new Store(':memory:');
+  const journal = new ChatStreamJournal(store.db);
+  try {
+    const project = store.createProject('Private'), other = store.createProject('Other');
+    const chat = store.createConversation(project.id, 'Private chat'), foreign = store.createConversation(other.id, 'Other chat');
+    const scope = (p: string, c: string, privacy: string) => JSON.stringify([p, c, privacy]);
+    const local = scope(project.id, chat.id, 'local-only'), cloud = scope(project.id, chat.id, 'cloud-assisted');
+    const outside = scope(other.id, foreign.id, 'local-only');
+    const completed = randomUUID(), active = randomUUID(), unrelated = randomUUID();
+    journal.open(local, completed, {});
+    await journal.record(local, completed, Promise.resolve(new Response(frame('Private replay') + 'data: [DONE]\n\n')));
+    const activeRun = journal.open(cloud, active, {}), otherRun = journal.open(outside, unrelated, {});
+    assert.ok(journal.completedFrames(local, completed)?.length);
+    store.deleteConversation(project.id, chat.id);
+    assert.equal(journal.completedFrames(local, completed), undefined);
+    assert.equal(Number(store.db.prepare('SELECT count(*) AS n FROM chat_stream_frames WHERE scope=?').get(local)?.n), 0);
+    journal.abortRemovedRuns();
+    assert.equal(activeRun.signal?.aborted, true);
+    assert.equal(otherRun.signal?.aborted, false);
+    store.undeleteConversation(project.id, chat.id);
+    assert.equal(journal.completedFrames(local, completed), undefined, 'restoring chat does not restore replay data');
+    assert.equal(journal.open(outside, unrelated, {}).owner, false);
+  } finally { journal.dispose(); store.close(); }
+});
+
+test('gateway trash cancels an in-flight durable provider stream without touching another conversation', async () => {
+  const store = new Store(':memory:');
+  let upstream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let cancelled = false;
+  const registry = { streamChat: async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) { upstream = controller; }, cancel() { cancelled = true; }
+  }), { headers: { 'content-type': 'text/event-stream' } }) } as unknown as ModelRegistry;
+  const app = createApi(store, token, registry);
+  try {
+    const project = store.createProject('Private'), chat = store.createConversation(project.id, 'Chat');
+    const path = `/v1/projects/${project.id}/conversations/${chat.id}`;
+    const run = await app.request(`${path}/chat-runs/${randomUUID()}`, { method: 'POST', headers,
+      body: JSON.stringify({ privacy: 'local-only', messages: [{ role: 'user', content: 'Private question' }] }) });
+    for (let i = 0; !upstream && i < 100; i++) await delay(10);
+    assert.ok(upstream);
+    upstream.enqueue(new TextEncoder().encode(frame('Private answer')));
+    const reader = run.body!.getReader();
+    assert.equal((await reader.read()).done, false);
+    assert.equal((await app.request(path, { method: 'DELETE', headers })).status, 200);
+    for (let i = 0; !cancelled && i < 100; i++) await delay(10);
+    assert.equal(cancelled, true);
+    assert.equal(Number(store.db.prepare('SELECT count(*) AS n FROM chat_stream_runs').get()?.n), 0);
+    assert.equal(Number(store.db.prepare('SELECT count(*) AS n FROM chat_stream_frames').get()?.n), 0);
+    await reader.cancel();
+  } finally { await app.dispose(); store.close(); }
+});
+
 test('buffer pressure retains idempotency tombstones while freeing completed replay storage', async () => {
   const store = new Store(':memory:');
   let now = 1000;

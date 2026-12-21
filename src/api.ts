@@ -830,8 +830,8 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
   const citationReceipts = new Map<string, CitationReceiptRecord>();
   const chatJournal = new ChatStreamJournal(store.db);
   const modelCapabilityDiagnostics = new ModelCapabilityDiagnostics(store.db);
-  registry?.setCapabilityHistory((providerId, modelId, privacy, binding) =>
-    modelCapabilityDiagnostics.routingEvidence(providerId, modelId, privacy, binding));
+  registry?.setCapabilityHistory?.((providerId, modelId, privacy, binding) =>
+    modelCapabilityDiagnostics.routingEvidence(providerId, modelId, privacy, binding), () => modelCapabilityDiagnostics.hasRecords());
   const cloudChatRequests = new Map<string, Set<AbortController>>();
   const cloudChatLease = (projectId: string | undefined, parent: AbortSignal) => {
     if (!projectId) return { signal: parent, release: () => {} };
@@ -2531,10 +2531,12 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const refresh = c.req.query('refresh') ?? 'false';
     if (refresh !== 'true' && refresh !== 'false') return c.json({ error: 'INVALID_REFRESH' }, 400);
     c.header('cache-control', 'no-store');
-    const result = { providers: registry ? await registry.discoverForPrivacy(privacy, refresh === 'true', c.req.raw.signal) : [] };
+    const providers = registry ? await registry.discoverForPrivacy(privacy, refresh === 'true', c.req.raw.signal) : [];
+    const result = { providers: providers.map(provider => ({ ...provider,
+      models: provider.models.map(({ localModelDigest: _digest, ...model }) => model) })) };
     return Value.Check(modelCatalogResponseSchema, result) ? c.json(result) : c.json({ error: 'MODEL_CATALOG_CONTRACT_INVALID' }, 502);
   });
-  app.get('/v1/models/capability-check', c => {
+  app.get('/v1/models/capability-check', async c => {
     const { privacy = 'local-only', providerId, modelId } = c.req.query();
     const identifier = (value: string | undefined, max: number) => !!value && value.length <= max &&
       value.trim() === value && !/[\u0000-\u001f\u007f]/u.test(value);
@@ -2542,7 +2544,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
       return c.json({ error: 'INVALID_CAPABILITY_CHECK' }, 400);
     }
     c.header('cache-control', 'private, no-store');
-    const binding = registry?.capabilityBinding(providerId!);
+    const binding = await registry?.resolveCapabilityBinding?.(providerId!, modelId!, c.req.raw.signal);
     return c.json({ report: binding ? modelCapabilityDiagnostics.get(providerId!, modelId!, privacy, binding) : null });
   });
   app.post('/v1/models/capability-check', async c => {
@@ -2731,6 +2733,11 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const scoped = { ...input, privacy, projectId, conversationId };
     const scope = chatRunScope(projectId, conversationId, privacy);
     try {
+      // The request body may have arrived after the conversation moved to Trash.
+      const current = store.getConversation(projectId, conversationId);
+      if (!current || current.isTemporary || current.archivedAt || current.deletedAt) return c.json({ error: 'CHAT_RUN_SCOPE_UNAVAILABLE' }, 409);
+      if (privacy === 'cloud-assisted' && store.getProjectPrivacyPolicy(projectId)?.privacy === 'local-only')
+        return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
       if (input.userMessageId !== undefined && (typeof input.userMessageId !== 'string' || !chatRunIdPattern.test(input.userMessageId) ||
           !store.getUserMessageAttachments(projectId, conversationId, input.userMessageId))) return c.json({ error: 'USER_MESSAGE_NOT_FOUND' }, 404);
       const run = chatJournal.open(scope, runId, scoped, input.userMessageId as string | undefined);
@@ -3229,6 +3236,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     const { projectId, conversationId } = c.req.param();
     const result = store.deleteConversation(projectId, conversationId);
     if (!result) return c.json({ error: 'CONVERSATION_NOT_FOUND' }, 404);
+    chatJournal.abortRemovedRuns();
     if (result.purged) return c.body(null, 204);
     return c.json(result.conversation);
   });
@@ -3254,6 +3262,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
     if (!Value.Check(permanentConversationPurgeSchema, body)) return c.json({ error: 'INVALID_PURGE_CONFIRMATION' }, 400);
     try {
       const result = store.permanentlyDeleteConversation(projectId, conversationId, body.confirmId, body.linkedTask);
+      if (result === 'purged' || result === 'already-purged') chatJournal.abortRemovedRuns();
       if (result === 'purged' || result === 'already-purged') return c.body(null, 204);
       if (result === 'linked-tasks') return c.json({ error: 'CONVERSATION_HAS_LINKED_TASKS' }, 409);
       if (result === 'review-conflict') return c.json({ error: 'CONVERSATION_PURGE_REVIEW_CONFLICT' }, 409);

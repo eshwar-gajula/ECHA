@@ -9,7 +9,7 @@ import { Store } from '../src/storage.js';
 
 // Explicit opt-in. This probe performs four real local inference requests.
 if (process.env.ECHA_LIVE_CAPABILITY_PROBE !== '1') throw new Error('LIVE_PROBE_OPT_IN_REQUIRED');
-const config: ProviderConfig = { id: 'ollama-local', kind: 'local', baseUrl: 'http://127.0.0.1:11411/v1' };
+const config: ProviderConfig = { id: 'ollama-custom', kind: 'local', baseUrl: 'http://127.0.0.1:11411/v1' };
 const modelId = 'qwen2.5:3b';
 const directory = mkdtempSync(join(tmpdir(), 'echa-capability-restart-'));
 const database = join(directory, 'probe.sqlite');

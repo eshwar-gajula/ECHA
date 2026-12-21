@@ -234,6 +234,39 @@ test('reviewed purge rejects execution evidence and rolls back task removal if c
   } finally { close(); }
 });
 
+test('reviewed purge accepts terminal lifecycle-only tasks and rejects missing or foreign history', () => {
+  const { store, close } = setup();
+  try {
+    const project = store.createProject('Terminal retention');
+    const make = (key: string) => {
+      const conversation = store.createConversation(project.id, key, null, false, 'engineering');
+      const message = store.addMessage(project.id, conversation.id, 'user', key);
+      const task = store.createConversationTask(project.id, conversation.id, message.id, key);
+      const running = store.transitionTask(project.id, task.id, 0, 'running');
+      store.deleteConversation(project.id, conversation.id);
+      return { conversation, task: running };
+    };
+    const first = make('failed task');
+    const failed = store.transitionTask(project.id, first.task.id, first.task.revision, 'failed', 'Failure evidence');
+    const review = store.conversationPurgeReview(project.id, first.conversation.id)!;
+    assert.equal(review.eligible, true);
+    assert.equal(review.task?.evidence, 'Failure evidence');
+    assert.equal(store.permanentlyDeleteConversation(project.id, first.conversation.id, first.conversation.id, { id: failed.id, revision: failed.revision }), 'purged');
+    assert.equal(store.getTask(project.id, failed.id), undefined);
+    const second = make('cancelled task');
+    const cancelled = store.transitionTask(project.id, second.task.id, second.task.revision, 'cancelled');
+    store.db.prepare('INSERT INTO events(id,scope_id,type,payload,created_at) VALUES(?,?,?,?,?)').run(
+      'unexpected-event', project.id, 'tool.executed', JSON.stringify({ taskId: cancelled.id }), new Date().toISOString());
+    assert.equal(store.conversationPurgeReview(project.id, second.conversation.id)?.reason, 'unexpected-history');
+    store.db.prepare("DELETE FROM events WHERE id='unexpected-event'").run();
+    store.db.prepare("DELETE FROM events WHERE scope_id=? AND type='task.transitioned' AND json_extract(payload,'$.id')=? AND json_extract(payload,'$.revision')=1")
+      .run(project.id, cancelled.id);
+    assert.equal(store.conversationPurgeReview(project.id, second.conversation.id)?.reason, 'unexpected-history');
+    assert.equal(store.permanentlyDeleteConversation(project.id, second.conversation.id, second.conversation.id, { id: cancelled.id, revision: cancelled.revision }), 'review-conflict');
+    assert.ok(store.getTask(project.id, cancelled.id));
+  } finally { close(); }
+});
+
 test('scheduled conversation purge rolls back the entire batch if a deletion fails', () => {
   const store = new Store(':memory:');
   try {
