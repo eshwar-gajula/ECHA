@@ -81,6 +81,12 @@ export function createOpenAIRealtimeApi(store: Store, options: {
         } catch { return c.json({ error: 'INVALID_REALTIME_REQUEST' }, 400); }
         finally { void incoming.cancel().catch(() => {}); }
       }
+      // Reading an empty streamed request can yield to a privacy change. Do
+      // not contact the provider after consent has been withdrawn or renewed.
+      const beforeDispatch = store.getProjectPrivacyPolicy(projectId);
+      if (signal.aborted || beforeDispatch?.privacy !== 'cloud-assisted' || beforeDispatch.revision !== policy.revision) {
+        return c.json({ error: 'PROJECT_PRIVACY_RESTRICTED' }, 403);
+      }
       const admission = budget.acquire(projectId);
       if ('retryAfter' in admission) {
         c.header('retry-after', String(admission.retryAfter));

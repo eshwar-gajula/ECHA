@@ -562,6 +562,8 @@
 :root[data-theme="dark"] .artifacts-file-heading h2 { color: #cce8d2; }
 :root[data-theme="dark"] .artifacts-file-heading > p:last-child { color: #a6cdb0; }
 :root[data-theme="dark"] .artifacts-editor, :root[data-theme="dark"] .artifacts-preview { border: 1px solid #414e45; background: #202b25; }
+:root[data-theme="dark"] .artifacts-spreadsheet-help { color: #a6cdb0; }
+:root[data-theme="dark"] .artifacts-spreadsheet-help summary:focus-visible { outline: 2px solid #a6cdb0; }
 :root[data-theme="dark"] .artifacts-section-heading { border-bottom: 1px solid #414e45; }
 :root[data-theme="dark"] .artifacts-section-heading h3, :root[data-theme="dark"] .artifacts-diff-heading h3 { color: #cce8d2; }
 :root[data-theme="dark"] .artifacts-section-heading > svg { color: #a6cdb0; }

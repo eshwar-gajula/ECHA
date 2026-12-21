@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
@@ -113,6 +114,51 @@ test('realtime accepts an empty POST over the Node HTTP adapter and rejects stre
     const request = { method: 'POST', headers, body, duplex: 'half' } as RequestInit;
     assert.equal((await fetch(url, request)).status, 400);
   } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    store.close();
+  }
+});
+
+test('realtime does not contact the provider when consent changes while an empty HTTP body is pending', async () => {
+  const store = new Store(':memory:');
+  const project = store.createProject('Pending voice consent');
+  consent(store, project.id);
+  let observed!: () => void, calls = 0;
+  const policyRead = new Promise<void>(resolve => { observed = resolve; });
+  const originalPolicy = store.getProjectPrivacyPolicy.bind(store);
+  store.getProjectPrivacyPolicy = id => { const policy = originalPolicy(id); observed(); return policy; };
+  const fetcher: typeof fetch = async () => { calls++; return Response.json({ value: secret, expires_at: Math.floor(Date.now() / 1000) + 60 }); };
+  const app = new Hono().route('/', createOpenAIRealtimeApi(store, { config, fetcher }));
+  const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+  let request: ReturnType<typeof httpRequest> | undefined;
+  try {
+    await new Promise<void>(resolve => server.listening ? resolve() : server.once('listening', resolve));
+    const address = server.address(); assert.ok(address && typeof address === 'object');
+    request = httpRequest(`http://127.0.0.1:${address.port}/v1/projects/${project.id}/realtime/session`,
+      { method: 'POST', headers: { ...headers, 'transfer-encoding': 'chunked' } });
+    const responsePromise = new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+      request!.once('error', reject);
+      request!.once('response', response => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', chunk => { body += chunk; });
+        response.once('error', reject);
+        response.once('end', () => resolve({ status: response.statusCode, body }));
+      });
+    });
+    void responsePromise.catch(() => {});
+    request.flushHeaders();
+    await Promise.race([policyRead, new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('POLICY_READ_TIMEOUT')), 1500); timer.unref();
+    })]);
+    store.setProjectPrivacyPolicy(project.id, originalPolicy(project.id)!.revision, 'local-only');
+    request.end();
+    const response = await responsePromise;
+    assert.equal(response.status, 403);
+    assert.deepEqual(JSON.parse(response.body), { error: 'PROJECT_PRIVACY_RESTRICTED' });
+    assert.equal(calls, 0);
+  } finally {
+    request?.destroy();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     store.close();
   }
