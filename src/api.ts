@@ -5163,7 +5163,7 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
         store.setPatchProposalState(projectId, proposalId, 'rolling-back', 'rolled-back');
         const response = { rolledBack: true, path, restoredSha256 };
         return Value.Check(patchRollbackResponse, response) ? c.json(response) : c.json({ error: 'PATCH_CONTRACT_INVALID' }, 502);
-      } catch {
+      } catch (error) {
         if (store.getPatchProposal(projectId, proposalId)?.state === 'rolling-back') {
           try {
             const current = await workspaceFileHash(capability, path);
@@ -5176,6 +5176,8 @@ export function createApi(store: Store, token: string, registry?: ModelRegistry,
             if (current === proposal.updatedSha256) store.setPatchProposalState(projectId, proposalId, 'rolling-back', 'applied');
           } catch { /* Keep the durable in-progress state when the write outcome is uncertain. */ }
         }
+        if (error instanceof Error && error.message === 'WORKSPACE_PATCH_PRECONDITION_FAILED' &&
+            store.getPatchProposal(projectId, proposalId)?.state === 'applied') return c.json({ error: 'ROLLBACK_PRECONDITION_FAILED' }, 409);
         return c.json({ error: 'ROLLBACK_FAILED' }, 500);
       }
     } catch (error) {

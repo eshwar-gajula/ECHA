@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nextPaletteFocus } from '../src/ui/command-palette-keyboard';
+import { nextPaletteFocus, shouldRecoverPaletteFocus } from '../src/ui/command-palette-keyboard';
+
+test('removed asynchronous results restore search focus only while the palette still owns focus', () => {
+  const body = {}, elsewhere = {};
+  assert.equal(shouldRecoverPaletteFocus(true, { isConnected: false }, body, body), true);
+  assert.equal(shouldRecoverPaletteFocus(true, { isConnected: false }, null, body), true);
+  assert.equal(shouldRecoverPaletteFocus(true, { isConnected: false }, elsewhere, body), false);
+  assert.equal(shouldRecoverPaletteFocus(true, { isConnected: true }, body, body), false);
+  assert.equal(shouldRecoverPaletteFocus(false, { isConnected: false }, body, body), false);
+  assert.equal(shouldRecoverPaletteFocus(true, null, body, body), false);
+});
 
 test('arrow navigation reaches every result and returns to search in either direction', () => {
   const walk = (start: number, key: 'ArrowDown' | 'ArrowUp') => {

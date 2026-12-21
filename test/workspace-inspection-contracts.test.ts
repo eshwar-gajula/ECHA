@@ -23,6 +23,10 @@ test('workspace inspection contracts describe each additional route and constrai
   assert.equal(Value.Check(workspaceGitDiffSchema, { path: 'a.ts', original: '', modified: 'test', originalSha256: null,
     modifiedSha256: 'bad', tracked: false }), false);
   assert.equal(Value.Check(workspacePreviewSchema, { url: '/sandbox-apps/unsafe', expiresAt: 'soon' }), false);
+  const checkpoint = { id: 'proposal', path: 'a.ts', operation: 'create', originalSha256: 'a'.repeat(64),
+    updatedSha256: 'b'.repeat(64), createdAt: '2026-12-21T00:00:00Z' };
+  assert.equal(Value.Check(workspaceCheckpointsSchema, { checkpoints: [checkpoint] }), true);
+  assert.equal(Value.Check(workspaceCheckpointsSchema, { checkpoints: [{ ...checkpoint, operation: 'delete' }] }), false);
 });
 
 const native = loadNativeWorkspaceAddon();

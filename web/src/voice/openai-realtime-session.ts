@@ -121,7 +121,8 @@ export class OpenAIRealtimeSession {
         let data: unknown;
         try { data = JSON.parse(event.data); } catch { return; }
         if (!data || typeof data !== 'object' || !('type' in data)) return;
-        this.deps.onEvent?.(data);
+        // Diagnostic observers cannot prevent processing of playback state.
+        try { this.deps.onEvent?.(data); } catch { /* Ignore observer failures. */ }
         const record = data as Record<string, unknown>;
         const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/u.test(value);
         const response = record.response && typeof record.response === 'object' ? record.response as Record<string, unknown> : null;
@@ -192,9 +193,18 @@ export class OpenAIRealtimeSession {
   mute(muted: boolean) { this.stream?.getAudioTracks().forEach(track => { track.enabled = !muted; }); }
 
   interrupt() {
-    if (this.channel?.readyState !== 'open') return;
-    if (this.responding && this.responseId) this.channel.send(JSON.stringify({ type: 'response.cancel', response_id: this.responseId }));
-    if (this.playing) this.channel.send(JSON.stringify({ type: 'output_audio_buffer.clear' }));
+    if (this.channel?.readyState !== 'open') {
+      if (!this.abort.signal.aborted && (this.responding || this.playing)) { this.stop(); this.failed(); }
+      return;
+    }
+    try {
+      if (this.responding && this.responseId) this.channel.send(JSON.stringify({ type: 'response.cancel', response_id: this.responseId }));
+      if (this.playing) this.channel.send(JSON.stringify({ type: 'output_audio_buffer.clear' }));
+    } catch {
+      // The channel can close between the readiness check and send. End the
+      // session so an uninterruptible response cannot retain microphone access.
+      this.stop(); this.failed(); return;
+    }
     this.responding = false; this.playing = false; this.playbackId = null; this.responseId = null; this.phase('listening');
   }
 

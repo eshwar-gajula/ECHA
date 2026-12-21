@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:https';
+import { createServer, type Server as HttpsServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import type { EchaApi } from './api.js';
 import { RemoteGatewayRateLimit } from './remote-gateway-rate-limit.js';
@@ -23,7 +23,15 @@ export async function startRemoteWorkerGateway(app: EchaApi, config: RemoteGatew
     }
     return app.fetch(request, ...args);
   };
-  return serve({ fetch, createServer, serverOptions: { cert, key, minVersion: 'TLSv1.2' }, hostname: config.host, port: config.port });
+  const server = serve({ fetch, createServer, serverOptions: { cert, key, minVersion: 'TLSv1.2',
+    handshakeTimeout: 10_000, headersTimeout: 10_000, requestTimeout: 15_000, maxHeaderSize: 8192 },
+    hostname: config.host, port: config.port }) as HttpsServer;
+  // Admission in fetch runs after TLS and HTTP header parsing. Bound those
+  // earlier stages too, including idle keep-alive connections.
+  server.maxConnections = 128;
+  server.maxRequestsPerSocket = 100;
+  server.keepAliveTimeout = 5000;
+  return server;
 }
 
 export function remoteGatewayConfig(env: NodeJS.ProcessEnv): RemoteGatewayConfig | undefined {

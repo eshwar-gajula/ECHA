@@ -8,6 +8,10 @@ export function completeReportSourceContext(context: ResearchReport['entries'][n
   return !!context && !context.omittedLines && context.lines.length > 0 && context.lines.every(line => !line.truncated);
 }
 
+export function uniqueReportQuote(context: ResearchReport['entries'][number]['quoteContext']): boolean {
+  return !!context && (context.kind === 'complete-lines' || context.kind === 'partial-lines') && !context.additionalMatches;
+}
+
 export function reportMatchesEntries(report: ResearchReport, entries: ResearchReportEntry[]): boolean {
   return report.entries.length === entries.length && report.entries.every((result, index) => {
     const entry = entries[index];
@@ -89,7 +93,7 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
   function decide(index: number, decision: 'accept' | 'reject') {
     const result = draft?.entries[index];
     if (!result || result.status !== 'supported-quote' || busy || !current ||
-        (decision === 'accept' && (result.claimEvidence === 'contradicted-statement' || !completeReportSourceContext(result.sourceContext)))) return;
+        (decision === 'accept' && (result.claimEvidence === 'contradicted-statement' || !uniqueReportQuote(result.quoteContext) || !completeReportSourceContext(result.sourceContext)))) return;
     // Preserve the existing draft and its keys while updating only the review.
     const updated = entries.map((entry, i) => i === index ? { ...entry, review: { key: result.reviewKey, decision } } : entry);
     onChange(updated);
@@ -203,7 +207,7 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
       if (mode === 'draft') {
         setDraft(result); setMessage('Draft checked. Review each claim and its quoted source.');
       } else {
-        if (!result.ready || result.claimConflicts?.length || result.entries.some(entry => entry.status !== 'supported-quote' || entry.claimEvidence === 'contradicted-statement' || entry.review !== 'accepted' || !completeReportSourceContext(entry.sourceContext))) throw new Error('Report not ready');
+        if (!result.ready || result.claimConflicts?.length || result.entries.some(entry => entry.status !== 'supported-quote' || entry.claimEvidence === 'contradicted-statement' || entry.review !== 'accepted' || !uniqueReportQuote(entry.quoteContext) || !completeReportSourceContext(entry.sourceContext))) throw new Error('Report not ready');
         const url = URL.createObjectURL(new Blob([result.markdown], { type: 'text/markdown;charset=utf-8' }));
         try {
           const link = document.createElement('a'); link.href = url; link.download = 'echa-research-report.md';
@@ -238,7 +242,7 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
       <Button type="button" variant="outline" disabled={!client || busy || !current || !entries.length || !title.trim() || unchanged || saveConflict}
         onClick={() => void savedAction('save')}>{saved?.state === 'draft' ? 'Save report changes' : 'Save report draft'}</Button>{' '}
       <Button type="button" disabled={!client || busy || !current || !unchanged || saved?.state !== 'draft' ||
-        !!saved.report.claimConflicts?.length || saved.report.entries.some(entry => entry.status !== 'supported-quote' || entry.claimEvidence === 'contradicted-statement' || entry.review !== 'accepted' || !completeReportSourceContext(entry.sourceContext))}
+        !!saved.report.claimConflicts?.length || saved.report.entries.some(entry => entry.status !== 'supported-quote' || entry.claimEvidence === 'contradicted-statement' || entry.review !== 'accepted' || !uniqueReportQuote(entry.quoteContext) || !completeReportSourceContext(entry.sourceContext))}
         onClick={() => void savedAction('finalize')}>Finalize saved report</Button>
     </div>
     {saved && <p>Saved report · revision {saved.revision} · {saved.state}{!unchanged && ' · Unsaved changes'}
@@ -288,6 +292,7 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
           audit.claimEvidence === 'contradicted-statement' ? 'Claim and cited source line have opposing explicit statements. Revise the claim or choose another source.' :
           audit.claimEvidence === 'review-required' ? 'Claim requires interpretation or paraphrase review.' : 'Claim evidence is unverified.'}</p>}
         {audit && quoteContextWarning(audit.quoteContext) && <p role="note">{quoteContextWarning(audit.quoteContext)}</p>}
+        {audit?.quoteContext?.kind === 'ambiguous' && <p role="alert">Remove this claim and add it again with a narrower source line range that contains one occurrence.</p>}
         {audit?.sourceContext && <div aria-label={`Verified source context for claim ${index + 1}`}>
           <strong>Source context</strong>
           <p>Read the surrounding lines before deciding whether this quotation supports the claim.</p>
@@ -300,7 +305,7 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
         </div>}
         {audit?.status === 'supported-quote' && !audit.sourceContext && <p>Source context is unavailable in this saved review. Check the report draft again to refresh it.</p>}
         {audit && audit.status === 'supported-quote' && <div>
-          <Button type="button" variant="outline" disabled={busy || !current || audit.claimEvidence === 'contradicted-statement' || !completeReportSourceContext(audit.sourceContext)}
+          <Button type="button" variant="outline" disabled={busy || !current || audit.claimEvidence === 'contradicted-statement' || !uniqueReportQuote(audit.quoteContext) || !completeReportSourceContext(audit.sourceContext)}
             onClick={() => decide(index, 'accept')}>Accept claim {index + 1}</Button>{' '}
           <Button type="button" variant="outline" disabled={busy || !current} onClick={() => decide(index, 'reject')}>Reject claim {index + 1}</Button>
         </div>}
@@ -309,7 +314,7 @@ export function ResearchReportPanel({ client, projectId, sources, entries, onCha
     })}</ol>}
     <Button type="button" variant="outline" disabled={!client || !entries.length || !current || busy} onClick={() => void prepare('draft')}>Check report draft</Button>{' '}
     <Button type="button" disabled={!client || !current || busy || !reviewed || !!reviewed.claimConflicts?.length || reviewed.entries.some((entry, index) =>
-      entry.status !== 'supported-quote' || entry.claimEvidence === 'contradicted-statement' || !completeReportSourceContext(entry.sourceContext) || entries[index]?.review?.key !== entry.reviewKey || entries[index]?.review?.decision !== 'accept')}
+      entry.status !== 'supported-quote' || entry.claimEvidence === 'contradicted-statement' || !uniqueReportQuote(entry.quoteContext) || !completeReportSourceContext(entry.sourceContext) || entries[index]?.review?.key !== entry.reviewKey || entries[index]?.review?.decision !== 'accept')}
       onClick={() => void prepare('final')}>Download reviewed report</Button>
     {busy && <p role="status">Preparing report…</p>}
     {message && <p role="status">{message}</p>}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -170,6 +170,13 @@ test('authenticated Developer file browser is task-bound, filters private data, 
     assert.equal((await app.request(createdUrl + '/rollback', { method: 'POST', headers })).status, 409);
     assert.equal(readFileSync(newPath, 'utf8'), 'user edit');
     writeFileSync(newPath, 'export const created = true;\n');
+    // Equal bytes in a different file must never authorize deletion of the replacement.
+    const originalPath = join(selectedRoot, 'src', 'original-created.ts');
+    renameSync(newPath, originalPath);
+    writeFileSync(newPath, 'export const created = true;\n');
+    assert.equal((await app.request(createdUrl + '/rollback', { method: 'POST', headers })).status, 409);
+    assert.equal(readFileSync(newPath, 'utf8'), 'export const created = true;\n');
+    rmSync(newPath); renameSync(originalPath, newPath);
     assert.equal((await app.request(createdUrl + '/rollback', { method: 'POST', headers })).status, 200);
     assert.throws(() => readFileSync(newPath), { code: 'ENOENT' });
     const html = '<!doctype html><html><body><button onclick="this.textContent=\'Clicked\'">Preview</button></body></html>';

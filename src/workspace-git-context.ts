@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { assertWorkspaceDirectoryIdentity, type WorkspaceDirectoryIdentity } from './workspace-boundary.js';
 import { containsLikelySecretContent } from './workspace-policy.js';
 import { assertDirectGitMetadata } from './workspace-git-diff.js';
+import { resolveWorkspaceGit } from './workspace-git-executable.js';
 
 const execute = promisify(execFile);
 export type WorkspaceGitContext = { available: boolean; branch: string | null; commit: string | null };
@@ -19,7 +20,7 @@ export function workspaceDisplayName(identity: WorkspaceDirectoryIdentity): stri
 export async function workspaceGitContext(identity: WorkspaceDirectoryIdentity, signal: AbortSignal): Promise<WorkspaceGitContext> {
   const unavailable: WorkspaceGitContext = { available: false, branch: null, commit: null };
   await assertWorkspaceDirectoryIdentity(identity);
-  const git = async (args: string[]) => (await execute('git', ['--no-pager', '--no-optional-locks',
+  const git = async (executable: string, args: string[]) => (await execute(executable, ['--no-pager', '--no-optional-locks',
     '--git-dir=' + join(identity.path, '.git'), '--work-tree=' + identity.path, '-c', 'core.fsmonitor=false', ...args], {
     cwd: identity.path, signal, timeout: 5000, maxBuffer: 8192, windowsHide: true,
     env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', TEMP: process.env.TEMP ?? '', TMP: process.env.TMP ?? '',
@@ -29,16 +30,17 @@ export async function workspaceGitContext(identity: WorkspaceDirectoryIdentity, 
   try {
     // Never let Git discover a parent repository or follow redirected metadata.
     await assertDirectGitMetadata(identity, signal);
-    const config = await git(['config', '--local', '--no-includes', '--null', '--list']);
+    const executable = await resolveWorkspaceGit(identity.path, signal);
+    const config = await git(executable, ['config', '--local', '--no-includes', '--null', '--list']);
     for (const item of config.split('\0')) {
       const key = item.split('\n', 1)[0]!.toLowerCase();
       if (/^(?:include\.|includeif\.|core\.worktree$|extensions\.)/u.test(key)) return unavailable;
     }
-    const root = await realpath(resolve(await git(['rev-parse', '--show-toplevel'])));
+    const root = await realpath(resolve(await git(executable, ['rev-parse', '--show-toplevel'])));
     const rootIdentity = await stat(root, { bigint: true });
     if (!rootIdentity.isDirectory() || rootIdentity.dev.toString() !== identity.device || rootIdentity.ino.toString() !== identity.inode) return unavailable;
-    const branch = await git(['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => null);
-    const commit = await git(['rev-parse', '--verify', 'HEAD']).catch(() => null);
+    const branch = await git(executable, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => null);
+    const commit = await git(executable, ['rev-parse', '--verify', 'HEAD']).catch(() => null);
     signal.throwIfAborted();
     await assertWorkspaceDirectoryIdentity(identity);
     return { available: true, branch: branch && branch.length <= 200 && !/[\x00-\x1f\x7f]/u.test(branch) && !containsLikelySecretContent(branch) ? branch : null,

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RemoteResearchSource, ResearchReport, ResearchReportEntry } from '../src/api';
-import { completeReportSourceContext, ResearchReportPanel, reportMatchesEntries, reportSourcesCurrent, researchReportDraftKey, researchCreateAttempt } from '../src/ui/research-report';
+import { completeReportSourceContext, uniqueReportQuote, ResearchReportPanel, reportMatchesEntries, reportSourcesCurrent, researchReportDraftKey, researchCreateAttempt } from '../src/ui/research-report';
 import { createApi } from '../src/api';
 
 const citation = { sourceId: '1', sha256: 'a'.repeat(64), startLine: 2, endLine: 3 };
@@ -13,6 +13,15 @@ const source = { sourceId: '1', sha256: citation.sha256, title: 'Source', url: '
 const report: ResearchReport = { mode: 'draft', ready: false, entries: [{ ...entry,
   status: 'supported-quote', claimEvidence: 'review-required', reviewKey: 'b'.repeat(64), review: 'pending' }],
   sources: [source], markdown: '# Research report' };
+
+test('report approval requires a unique quote in the selected range', () => {
+  const context = { kind: 'complete-lines' as const, matches: [{ startLine: 2, endLine: 2, completeLines: true }], additionalMatches: false };
+  assert.equal(uniqueReportQuote(undefined), false);
+  assert.equal(uniqueReportQuote(context), true);
+  assert.equal(uniqueReportQuote({ ...context, kind: 'partial-lines' }), true);
+  assert.equal(uniqueReportQuote({ ...context, kind: 'ambiguous' }), false);
+  assert.equal(uniqueReportQuote({ ...context, additionalMatches: true }), false);
+});
 
 test('review requires complete visible source context', () => {
   const line = { number: 1, text: 'A quoted passage.', truncated: false };

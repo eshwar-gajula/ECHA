@@ -11,6 +11,23 @@ import { researchReportResponseSchema } from '../src/research-api-contracts.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
+test('repeated quotations require a unique cited occurrence even after explicit review', async () => {
+  const text = 'The station opened in 2024.\nThe station opened in 2024.';
+  const source = { sourceId: '1', sha256: hash(text), title: 'Station', url: 'https://news.example.org/station', text };
+  const entry = { claim: 'The station opened in 2024.', quote: 'The station opened in 2024.',
+    citation: { sourceId: '1', sha256: source.sha256, startLine: 1, endLine: 2 } };
+  const read = async () => source;
+  const draft = await buildResearchReport('project', [entry], 'draft', read);
+  assert.equal(draft.entries[0]?.quoteContext?.kind, 'ambiguous');
+  const reviewed = { ...entry, review: { key: draft.entries[0]!.reviewKey, decision: 'accept' as const } };
+  assert.equal((await buildResearchReport('project', [reviewed], 'draft', read)).ready, false);
+  await assert.rejects(buildResearchReport('project', [reviewed], 'final', read), /REVIEW_REQUIRED/u);
+  const narrowed = { ...entry, citation: { ...entry.citation, endLine: 1 } };
+  const checked = await buildResearchReport('project', [narrowed], 'draft', read);
+  const final = await buildResearchReport('project', [{ ...narrowed, review: { key: checked.entries[0]!.reviewKey, decision: 'accept' } }], 'final', read);
+  assert.equal(final.ready, true);
+});
+
 test('report blocks explicit source contradictions even after review', async () => {
   const text = 'The product is not approved for release.';
   const source = { sourceId: '1', sha256: hash(text), title: 'Review', url: 'https://news.example.org/review', text };

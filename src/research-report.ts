@@ -92,7 +92,11 @@ export async function buildResearchReport(projectId: string, input: readonly Rep
       }
     }
   }
-  const ready = claimConflicts.length === 0 && entries.every(entry => entry.status === 'supported-quote' && entry.claimEvidence !== 'contradicted-statement' && entry.review === 'accepted' &&
+  // A repeated quote has no unique attribution within the selected range.
+  // Require the reviewer to narrow the citation before publishing it.
+  const ready = claimConflicts.length === 0 && entries.every(entry => entry.status === 'supported-quote' &&
+    (entry.quoteContext?.kind === 'complete-lines' || entry.quoteContext?.kind === 'partial-lines') &&
+    !entry.quoteContext.additionalMatches && entry.claimEvidence !== 'contradicted-statement' && entry.review === 'accepted' &&
     completeResearchReviewContext(entry.sourceContext));
   if (mode === 'final' && !ready) throw new Error('RESEARCH_REPORT_REVIEW_REQUIRED');
   if (mode === 'final') {

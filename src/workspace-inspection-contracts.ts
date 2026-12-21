@@ -24,6 +24,7 @@ export const workspaceGitDiffSchema = Type.Object({ path, original: Type.String(
   modified: Type.String({ maxLength: 65_536 }), originalSha256: Type.Union([hash, Type.Null()]), modifiedSha256: hash, tracked: Type.Boolean() }, strict);
 export const workspacePreviewSchema = Type.Object({ url: Type.String({ pattern: '^/sandbox-apps/[A-Za-z0-9_-]{43}$' }), expiresAt: text }, strict);
 export const workspaceCheckpointsSchema = Type.Object({ checkpoints: Type.Array(Type.Object({ id: text, path,
+  operation: Type.Union([Type.Literal('replace'), Type.Literal('create')]),
   originalSha256: hash, updatedSha256: hash, createdAt: text }, strict), { maxItems: 30 }) }, strict);
 const reviewRule = Type.Union(['dynamic-code', 'unsafe-html', 'tls-verification-disabled', 'shell-execution',
   'local-missing-export', 'unresolved-relative-module', 'type-only-import-required', 'type-only-value-use', 'syntax-error', 'local-type-mismatch', 'incomplete-return-path', 'unreachable-code', 'switch-fallthrough', 'nullable-access'].map(value => Type.Literal(value)));

@@ -74,6 +74,29 @@ test('stream evidence rejects buffered, invalid, oversized and incomplete stream
   await assert.rejects(inspectProbeStream(responseStream(), aborted), /cancelled/u);
 });
 
+test('stream probe releases promptly when a provider never acknowledges cancellation', async () => {
+  let cancellations = 0;
+  const stubborn = (wire?: string) => new Response(new ReadableStream<Uint8Array>({
+    start(controller) { if (wire) controller.enqueue(new TextEncoder().encode(wire)); },
+    cancel() { cancellations++; return new Promise<void>(() => {}); }
+  }), { headers: { 'content-type': 'text/event-stream' } });
+  const bounded = async <T>(operation: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([operation, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('PROBE_STALLED')), 500);
+    })]); } finally { clearTimeout(timer); }
+  };
+  const signal = new AbortController().signal;
+  assert.equal(await bounded(inspectProbeStream(stubborn(wire), signal)), true);
+  const invalid = stubborn();
+  assert.equal(await bounded(inspectProbeStream(new Response(invalid.body, { status: 503 }), signal)), false);
+  const controller = new AbortController();
+  const pending = inspectProbeStream(stubborn(), controller.signal);
+  controller.abort(new Error('cancelled'));
+  await assert.rejects(bounded(pending), /cancelled/u);
+  assert.equal(cancellations, 3);
+});
+
 test('capability history survives reopen and is capped without storing identifiers', () => {
   const directory = mkdtempSync(join(tmpdir(), 'echa-capability-history-'));
   const path = join(directory, 'history.db');

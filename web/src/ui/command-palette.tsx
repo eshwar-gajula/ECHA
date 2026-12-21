@@ -4,7 +4,7 @@ import { Search, X } from 'lucide-react';
 import { Button } from './button';
 import type { WorkspaceSearchProps } from './workspace-search';
 import type { WorkspaceSourceReference } from './workspace-source-dialog';
-import { nextPaletteFocus, type PaletteNavigationKey } from './command-palette-keyboard';
+import { nextPaletteFocus, shouldRecoverPaletteFocus, type PaletteNavigationKey } from './command-palette-keyboard';
 
 export type WorkspaceCommand = { id: string; label: string; keywords?: string; run: () => void };
 
@@ -31,6 +31,7 @@ export function CommandPalette({ commands, search: workspaceSearch, handle }: { 
   const search = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const previewOpener = useRef<HTMLElement | null>(null);
+  const focusedResult = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [preview, setPreview] = useState<WorkspaceSourceReference | null>(null);
@@ -40,6 +41,21 @@ export function CommandPalette({ commands, search: workspaceSearch, handle }: { 
     setPreview(null);
     previewOpener.current = null;
   }, [workspaceSearch?.projectId]);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    // Search results update in a child component as requests finish. Recover focus
+    // when its focused result is removed, unless the user has already moved it.
+    const observer = new MutationObserver(() => {
+      if (shouldRecoverPaletteFocus(element.open, focusedResult.current, document.activeElement, document.body)) {
+        focusedResult.current = null;
+        search.current?.focus();
+      }
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
 
   function closePreview() {
     setPreview(null);
@@ -86,6 +102,7 @@ export function CommandPalette({ commands, search: workspaceSearch, handle }: { 
   }, []);
 
   function close(restore = true) {
+    focusedResult.current = null;
     dialog.current?.close();
     setIsOpen(false);
     if (restore && opener.current?.isConnected) opener.current.focus();
@@ -99,6 +116,10 @@ export function CommandPalette({ commands, search: workspaceSearch, handle }: { 
       <Search aria-hidden="true" /><span>{workspaceSearch ? 'Search workspace' : 'Search workspace actions'}</span><kbd>Ctrl K</kbd>
     </button>
     {createPortal(<dialog ref={dialog} className="command-palette" aria-labelledby="command-palette-title"
+      onFocusCapture={event => {
+        const target = event.target;
+        focusedResult.current = target instanceof HTMLElement && target.hasAttribute('data-palette-result') ? target : null;
+      }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key === 'Escape') { event.preventDefault(); close(); }

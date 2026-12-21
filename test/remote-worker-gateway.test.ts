@@ -35,6 +35,12 @@ test('real TLS gateway exposes worker endpoints only and verifies the server cer
     const admission = new RemoteGatewayRateLimit(() => 0, { peerBurst: 10, peerPerSecond: 1, globalBurst: 20,
       globalPerSecond: 1, maxPeers: 10, idleMs: 60_000 });
     server = await startRemoteWorkerGateway(app, { host: '127.0.0.1', port: 0, certificatePath: cert, privateKeyPath: key }, admission);
+    assert.equal(server.maxConnections, 128);
+    assert.ok('maxRequestsPerSocket' in server && server.maxRequestsPerSocket === 100);
+    assert.ok('headersTimeout' in server && server.headersTimeout === 10_000);
+    assert.ok('requestTimeout' in server && server.requestTimeout === 15_000);
+    assert.ok('maxHeaderSize' in server && server.maxHeaderSize === 8192);
+    assert.ok('keepAliveTimeout' in server && server.keepAliveTimeout === 5000);
     if (!server.listening) await once(server, 'listening');
     const address = server.address();
     assert.ok(address && typeof address !== 'string');

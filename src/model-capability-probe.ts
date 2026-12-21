@@ -22,7 +22,9 @@ function message(value: unknown): Record<string, any> | undefined {
 /** Read only bounded protocol evidence; never retain provider text in the report. */
 export async function inspectProbeStream(response: Response, signal: AbortSignal): Promise<boolean> {
   if (!response.ok || !response.body || !response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
-    await response.body?.cancel().catch(() => {}); return false;
+    // Provider stream cancellation can be non-cooperative. Do not let it hold
+    // the diagnostics lock or prevent subsequent probes from completing.
+    void response.body?.cancel().catch(() => {}); return false;
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -62,7 +64,7 @@ export async function inspectProbeStream(response: Response, signal: AbortSignal
     return terminal && frames > 1 && output.includes('STREAM');
   } finally {
     signal.removeEventListener('abort', abort);
-    await reader.cancel().catch(() => {}); reader.releaseLock();
+    void reader.cancel().catch(() => {}); reader.releaseLock();
   }
 }
 

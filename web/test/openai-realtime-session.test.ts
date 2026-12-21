@@ -11,6 +11,7 @@ const ephemeral = 'ek_' + randomBytes(16).toString('hex');
 const ready: RealtimeVoiceStatus = { available: true, reason: 'ready', model: 'test' };
 function fixture(options: { credential?: string; microphone?: Promise<MediaStream>; answer?: string;
   policy?: (signal: AbortSignal) => Promise<RealtimeVoiceStatus>; interval?: number; timeout?: number;
+  onEvent?: (event: unknown) => void;
   ownership?: ReturnType<typeof createSpeechPlaybackCoordinator> } = {}) {
   const events: RealtimePhase[] = [], sent: string[] = [], requests: RequestInit[] = [];
   let stops = 0, closes = 0, failures = 0;
@@ -23,6 +24,7 @@ function fixture(options: { credential?: string; microphone?: Promise<MediaStrea
     setRemoteDescription: async () => {}, close: () => { closes++; } };
   const session = new OpenAIRealtimeSession({ microphone: () => options.microphone ?? Promise.resolve(stream),
     captureOwnership: options.ownership ?? createSpeechPlaybackCoordinator(),
+    onEvent: options.onEvent,
     policy: options.policy ?? (async () => ready), policyIntervalMs: options.interval, policyTimeoutMs: options.timeout,
     peer: () => peer as unknown as RTCPeerConnection,
     credential: async () => ({ value: options.credential ?? ephemeral, expiresAt: Math.floor(Date.now() / 1000) + 60, model: 'test' }),
@@ -46,6 +48,32 @@ test('cloud voice shares exclusive ownership with local capture and releases it 
   const denied = fixture({ ownership, microphone: Promise.reject(new Error('denied')) });
   await assert.rejects(denied.session.start(), /denied/u);
   assert.equal(ownership.beginCapture(local), true, 'failed capture releases ownership'); ownership.endCapture(local);
+});
+
+test('observer errors cannot prevent interruption and send failures release the microphone', async () => {
+  const ownership = createSpeechPlaybackCoordinator();
+  const f = fixture({ ownership, onEvent() { throw new Error('observer failed'); } });
+  await f.session.start(); f.channel.onopen?.();
+  const emit = (event: unknown) => f.channel.onmessage?.({ data: JSON.stringify(event) });
+  emit({ type: 'response.created', response: { id: 'response' } });
+  emit({ type: 'output_audio_buffer.started', response_id: 'response' });
+  assert.equal(f.events.at(-1), 'speaking');
+  f.channel.send = () => { throw new Error('channel closed'); };
+  assert.doesNotThrow(() => f.session.interrupt());
+  assert.deepEqual(f.counts(), { stops: 1, closes: 1, failures: 1 });
+  assert.equal(f.events.at(-1), 'disconnected');
+  const other = {}; assert.equal(ownership.beginCapture(other), true); ownership.endCapture(other);
+  f.session.stop();
+});
+
+test('interrupt on a closing channel releases active response resources', async () => {
+  const f = fixture(); await f.session.start(); f.channel.onopen?.();
+  f.channel.onmessage?.({ data: JSON.stringify({ type: 'response.created', response: { id: 'response' } }) });
+  f.channel.readyState = 'closing';
+  f.session.interrupt();
+  assert.deepEqual(f.counts(), { stops: 1, closes: 1, failures: 1 });
+  assert.equal(f.events.at(-1), 'disconnected');
+  f.session.stop();
 });
 
 test('consented session signals with an ephemeral credential, mutes, interrupts and releases resources', async () => {
