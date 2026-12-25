@@ -1,4 +1,4 @@
-# ECHA
+# ECHA - Echelon Cybernetic Heuristic Aegis
 
 ECHA is a local-first AI workspace for conversation, personal agents and software engineering. It combines an authenticated API, a responsive web workspace, bounded agent tools and native Windows capabilities. The implementation is under active development. The full product acceptance contract remains open.
 
